@@ -4,6 +4,7 @@ Add a bullet whenever a change lands. Newest first.
 
 ## Unreleased
 
+- 2026-11-29 (docs): the watch list's new releases (Melodee v2.0.0-beta.1, X0X v1.3, Compás v1.3) read: their reasons for being left out stand; `firmware-watchlist.tsv` marks them seen.
 - 2026-11-29 (docs): firmware update check run: Felucca v1.8.4 (licence file changed) and FoMni v0.5 are newer in the Pack; Melodee, X0X and Compás have new releases on the watch list (not yet read).
 - 2026-11-29 (bundled firmware, scripts): **the MPL-2.0 source of the bundled Haunted FM-1 is mirrored here** (`bundled-firmware/haunted-fm1/source/`: fm1-base at `e35f7e2` with felucca-bsp `33cac69`, 700 KB; `scripts/mirror-mpl-source.py` rebuilds it byte for byte; `check.sh` checks its hash against `SOURCES.md`; packed in the `.deb`).
 - 2026-11-29 (host): **a hot-plug failure stops Rec demo** (the events file is read every frame, nothing drawn into the recording; a `FAIL hotplug failure` line each, no video, exit 1; plain changes and earlier events ignored). Self-tested.
