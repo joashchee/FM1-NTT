@@ -186,6 +186,38 @@ static int speed_firmware_windows(const char *path, int raw, int jit, int pace, 
     return 1;
 }
 
+/* The cost of each 512-frame buffer (the app's size), as `core/examples/bufcost.rs` measures it: the firmware warmed up, then render calls with no instruction cap
+ * (a call takes what its frames need) for `seconds` or 256 calls, whichever comes first, at least 16. A high p99 against the mean is a firmware that makes its
+ * sound in bursts, which the app's even feeding would have to absorb (ROADMAP section 1, "Even pacing"). 1 done, 0 the firmware did not boot or halted. */
+typedef struct { double mean_ms, p99_ms, max_ms, period_ms; int n; } BufCost;
+static int cmp_double(const void *x, const void *y) { double a = *(const double *)x, b = *(const double *)y; return (a > b) - (a < b); }
+static int firmware_bufcost(const char *path, int raw, int jit, int pace, double seconds, BufCost *out) {
+    double wm = 0, ws = 0;
+    memset(out, 0, sizeof *out);
+    fm1ntt_machine *m = fw_boot_warm(path, raw, &wm, &ws);
+    if (!m) return 0;
+    fm1ntt_jit(m, jit);
+    fm1ntt_pace(m, pace);
+    static int16_t pcm[512 * 2];
+    static double ms[256];
+    int n = 0;
+    double t0 = r3_report_ms();
+    while (n < 256 && (n < 16 || r3_report_ms() - t0 < seconds * 1000.0) && !fm1ntt_halted(m)) {
+        double a = r3_report_ms();
+        fm1ntt_render(m, pcm, 512, UINT32_MAX);
+        ms[n++] = r3_report_ms() - a;
+    }
+    int ok = !fm1ntt_halted(m) && n > 0;
+    fm1ntt_free(m);
+    if (!ok) return 0;
+    double sum = 0;
+    for (int i = 0; i < n; i++) sum += ms[i];
+    qsort(ms, (size_t)n, sizeof *ms, cmp_double);
+    out->n = n; out->mean_ms = sum / n; out->p99_ms = ms[(int)((n - 1) * 0.99)]; out->max_ms = ms[n - 1];
+    out->period_ms = 512.0 * 1000.0 / 44100.0;
+    return 1;
+}
+
 static double median3(double v[BENCH_RUNS]) {
     double a = v[0], b = v[1], c = v[2];
     return a < b ? (b < c ? b : (a < c ? c : a)) : (a < c ? a : (b < c ? c : b));
@@ -654,6 +686,13 @@ static int device_report(App *a, const char *how, const char *fw, int fw_raw, ch
                 thr_describe(&th0, &th1, (int)getpid(), thr_ncpu(), tx, sizeof tx);
                 r3_report_line(&r, R3_INFO, "threads", "the firmware runs, %s", tx);
                 r3_report_line(&r, R3_INFO, "thread pin", "%s (--pin or FM1NTT_PIN=1 puts the emulating thread on the last core and the main thread on the first)", a && a->pin ? "on for this run" : "off");
+            }
+            if (best > 0) {   /* the cost of each buffer at the best setting: even, or in bursts? */
+                BufCost bc;
+                if (firmware_bufcost(fw, fw_raw, best_jit, best_pace, secs, &bc))
+                    r3_report_line(&r, R3_INFO, "bufcost", "%s, 512-frame buffers (%.1f ms each) at the best setting, %d calls: mean %.2f ms (%.0f%% of the period), p99 %.2f ms (%.2fx the mean), worst %.2f ms (%.1fx); a p99 near the mean is even, well above it is a firmware that makes its sound in bursts",
+                                   fb ? fb + 1 : fw, bc.period_ms, bc.n, bc.mean_ms, 100.0 * bc.mean_ms / bc.period_ms, bc.p99_ms, bc.p99_ms / bc.mean_ms, bc.max_ms, bc.max_ms / bc.mean_ms);
+                else r3_report_line(&r, R3_FAIL, "bufcost", "%s did not boot or halted", fb ? fb + 1 : fw);
             }
             if (best > 0) {   /* the same firmware at its best setting, free against pinned (docs/PERFORMANCE.md) */
                 report_progress("speed: thread placement", 4, steps, r.path);
