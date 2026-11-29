@@ -500,7 +500,7 @@ impl Machine {
                 break;
             }
             let (len, form) = match fm1_isa::decode_bytes(&win[..got], a) {
-                Ok(i) if i.len() > 0 && usize::from(i.len()) <= got => (i.len(), Some(i.syntax())),
+                Ok(i) if !i.is_empty() && usize::from(i.len()) <= got => (i.len(), Some(i.syntax())),
                 _ => (2, None),
             };
             let mut bytes = [0u8; 8];
