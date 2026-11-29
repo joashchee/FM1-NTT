@@ -66,6 +66,15 @@ elif command -v shellcheck >/dev/null; then
 else echo "shellcheck NOT INSTALLED: not run"; fi
 echo "== bundled firmware"
 python3 "$REPO/scripts/check-bundled.py" "$REPO" || { echo "bundled firmware check FAILED"; exit 1; }
+# the mirrored MPL source of the bundled Haunted FM-1 (bundled-firmware/haunted-fm1/SOURCES.md) is the archive SOURCES.md names, byte for byte
+python3 - "$REPO/bundled-firmware/haunted-fm1" <<'PY' || { echo "the mirrored MPL source does not match SOURCES.md"; exit 1; }
+import hashlib, re, sys, os
+d = sys.argv[1]
+want = re.search(r"source/fm1-base-e35f7e2\.tar\.gz`\s*\n?\(([0-9,]+) bytes, SHA-256 `([0-9a-f]{64})`", open(os.path.join(d, "SOURCES.md")).read())
+data = open(os.path.join(d, "source", "fm1-base-e35f7e2.tar.gz"), "rb").read()
+assert want and int(want.group(1).replace(",", "")) == len(data) and hashlib.sha256(data).hexdigest() == want.group(2)
+print("mirrored MPL source: ok")
+PY
 # the FM1-NTT Firmware Pack is its own repository: when it is beside this one (or still inside it, before it is moved out) check it too
 for PACK in "$REPO/../FM1-NTT-Firmware-Pack" "$REPO/FM1-NTT-Firmware-Pack"; do
     if [ -f "$PACK/MANIFEST.tsv" ]; then

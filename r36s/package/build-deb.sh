@@ -82,6 +82,7 @@ for fam in "$REPO"/bundled-firmware/*/; do
     find "$fam" -maxdepth 1 -type f \( -name '*.fwsc' -o -name '*.fm1i' \) -exec cp {} "$pkg/usr/share/fm1ntt/firmware/$n/" \;
     find "$fam" -maxdepth 1 -type f ! -name '*.fwsc' ! -name '*.fm1i' ! -name '.*' -exec cp {} "$pkg/usr/share/doc/fm1ntt/bundled/$n/" \;
     [ -d "$fam/docs" ] && cp -R "$fam/docs" "$pkg/usr/share/doc/fm1ntt/bundled/$n/docs"
+    [ -d "$fam/source" ] && cp -R "$fam/source" "$pkg/usr/share/doc/fm1ntt/bundled/$n/source"     # mirrored MPL source (SOURCES.md)
     find "$pkg/usr/share" -name '.DS_Store' -delete
 done
 cp "$REPO/bundled-firmware/MANIFEST.tsv" "$pkg/usr/share/doc/fm1ntt/bundled/"

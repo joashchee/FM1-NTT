@@ -39,7 +39,16 @@ MPL-2.0 is **weak, file-level copyleft**, not a permissive licence: the packages
 felucca-bsp stay MPL-2.0. Section 3.2 lets the packages be passed on in their binary form on condition that the **source of those MPL files is available
 and the recipient is told how to get it**, and that the licence text and notices travel with them. This directory does both: the pinned commits and
 URLs above are the source, and the licence texts and notices are in this folder and in the `.deb`'s `/usr/share/doc/fm1ntt/bundled/`. Nobody here has modified
-any of these files. If the upstream repositories ever disappear, the source would have to be mirrored here: a roadmap item.
+any of these files.
+
+**The source is also mirrored here** (2026-11-29), so it does not depend on the two upstream repositories staying up: `source/fm1-base-e35f7e2.tar.gz`
+(699,889 bytes, SHA-256 `d8a20fed67dedb617b2c0de093546d8e1a39049535f843f37764b4ab1ac805b7`) is fm1-base at `e35f7e2c6904ff1a3eed10035474c8cf089c0b88`
+with felucca-bsp at `33cac693903e753e8783baeed05c19cadfb04812` (the submodule commit fm1-base pins there) in place as `bsp/`, every file as GitHub's
+archives of those two commits hold it (upstream archive SHA-256 `13776e304e031e546bc7fae31f77e7e8e02a75b62aefa305994677b2361e96dc` and
+`03d21ac2dbb8f6d064fcbc7e64c6eb06bfdfba7d7c1d2f5d5cff149080e887e0` on the day). `scripts/mirror-mpl-source.py` rebuilds it byte for byte from those
+two archives. Its files are MPL-2.0 (117), MPL-2.0 AND Apache-2.0 (4, in `ble/`), Apache-2.0 (3), MIT (2) by their SPDX lines, and the Barlow and
+Terminus fonts (OFL-1.1); felucca-bsp's `LICENSES/GPL-3.0-only.txt` is a licence text it explains in its `LICENSING.md`, and no file in the archive
+names GPL in its SPDX line (checked). It goes into the `.deb` beside the licences, and into the Linux and macOS builds with the rest of this folder.
 
 ## Trademarks
 
