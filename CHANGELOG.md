@@ -4,6 +4,7 @@ Add a bullet whenever a change lands. Newest first.
 
 ## Unreleased
 
+- 2026-11-29 (core): **`fm6` applies a voice's transpose under the stock tuning**, as the stock engine does (msfa ignored it, so transposed stock presets played an octave off and decayed at the wrong key's rate); **`verify::Comparison` catches a render an octave off** (`octaves_off`), which the pitch check could not. Stock preset 6 now matches within 0.2 dB. The other tunings are unchanged bit for bit.
 - 2026-11-29 (core, examples, docs): **stock presets 6 and 128 against their port**: `stockvoice` prints a preset's fields, `stockfixed` and the new `verify::Step::Param` (a SysEx parameter write) switch their fixed-frequency operators to ratio mode on both sides, which changes neither result, so fixed mode is not the cause; preset 6's port decays faster (8 dB lower in the note's second half, 2 dB over the whole note), preset 128 is a sweep whose level matches within 0.4 dB.
 - 2026-11-29 (host): the showcase worker's stop test spawns its worker at normal priority (a loaded Mac held a nice-19 worker's stop off for over 10 s); the app's workers keep nice 19 and, on Linux, idle scheduling.
 - 2026-11-29 (core, host): **`.syx` banks load into the SOUND preview** from FILES (DX7 32-voice bulk and single-voice dumps, checksummed, bounded; `fm6::parse_syx`, `fm1ntt_syx_voices`). Tested; not heard.

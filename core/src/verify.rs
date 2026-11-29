@@ -92,11 +92,15 @@ pub struct Comparison {
     pub level_db: f64,
     /// native minus reference, cents (None when either has no peak near the note)
     pub pitch_cents: Option<f64>,
+    /// octaves the native render sounds above (+) or below (-) the reference, from their zero-crossing rates over the held half: the pitch above looks for a peak
+    /// near the note's frequency, which a render an octave off still has (a harmonic), so it cannot see this (2026-11-29: a stock port played its transposed
+    /// presets an octave off and passed); 0 when they agree
+    pub octaves_off: i32,
 }
 
 impl Comparison {
     pub fn within(&self, level_db: f64, cents: f64) -> bool {
-        self.level_db.abs() <= level_db && self.pitch_cents.is_some_and(|c| c.abs() <= cents)
+        self.octaves_off == 0 && self.level_db.abs() <= level_db && self.pitch_cents.is_some_and(|c| c.abs() <= cents)
     }
 
     /// The line a package's `verify` holds.
@@ -105,7 +109,8 @@ impl Comparison {
             Some(c) => format!("pitch {c:+.2} cent"),
             None => "pitch not measured".to_string(),
         };
-        format!("{what}: level {:+.2} dB, {pitch} (note {}, velocity {}; level and pitch only)", self.level_db, self.note, self.velocity)
+        let oct = if self.octaves_off != 0 { format!(", {:+} octave(s) off", self.octaves_off) } else { String::new() };
+        format!("{what}: level {:+.2} dB, {pitch}{oct} (note {}, velocity {}; level and pitch only)", self.level_db, self.note, self.velocity)
     }
 }
 
@@ -118,7 +123,16 @@ pub fn compare(reference: &[f64], native: &[f64], note: u8, velocity: u8) -> Com
         (Some(a), Some(b)) => Some(1200.0 * (b / a).log2()),
         _ => None,
     };
-    Comparison { note, velocity, level_db, pitch_cents }
+    let zc = |x: &[f64]| x.windows(2).filter(|w| (w[0] < 0.0) != (w[1] < 0.0)).count() as f64;
+    let (zr, zn) = (zc(&half(reference)), zc(&half(native)));
+    // (a quiet or silent render has too few crossings to say: then nothing is claimed)
+    let octaves_off = if zr >= 50.0 && zn >= 50.0 {
+        let o = (zn / zr).log2();
+        if o.abs() >= 0.6 { o.round() as i32 } else { 0 }
+    } else {
+        0
+    };
+    Comparison { note, velocity, level_db, pitch_cents, octaves_off }
 }
 
 /// Plays `note` on `engine` for `secs` seconds at 44.1 kHz and returns it (mono, -1..1). The engine should be at 44.1 kHz.
@@ -211,6 +225,22 @@ pub fn emulator_note(firmware: &[u8], channel: u8, program: Option<u8>, steps: &
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_render_an_octave_off_is_caught() {
+        // a rich tone (a few harmonics) and the same an octave up: the peak near the note is there in both, the octave is not missed
+        let tone = |f: f64| -> Vec<f64> { (0..88_200).map(|i| (1..=6).map(|k| (2.0 * PI * f * k as f64 * i as f64 / RATE as f64).sin() / k as f64).sum::<f64>() * 0.2).collect() };
+        let (a, up, same) = (tone(note_hz(48)), tone(note_hz(60)), tone(note_hz(60)));
+        let c = compare(&a, &up, 60, 100);
+        assert_eq!(c.octaves_off, 1, "{c:?}");
+        assert!(!c.within(10.0, 1200.0));
+        let c = compare(&up, &same, 60, 100);
+        assert_eq!(c.octaves_off, 0);
+        assert!(c.within(0.1, 1.0), "{c:?}");
+        assert_eq!(compare(&up, &a, 60, 100).octaves_off, -1);
+        // silence claims nothing
+        assert_eq!(compare(&vec![0.0; 88_200], &up, 60, 100).octaves_off, 0);
+    }
     use crate::analog::{Analog, P_ATTACK, P_CUTOFF, P_DETUNE};
 
     fn tone(f: f64, amp: f64, n: usize) -> Vec<f64> {

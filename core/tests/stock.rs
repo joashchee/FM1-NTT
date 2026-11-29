@@ -403,9 +403,11 @@ fn the_stock_bank_is_read_from_the_running_machine_and_the_port_matches() {
     // the same voice on the firmware (Program Change over the jack) and on the port
     for voice in [0usize, 5, 31, 32, 100, 127] {
         let c = fm1ntt::port::verify_fm6(&pkg, &p, voice, 0, Some(voice as u8), 60, 100).unwrap();
-        eprintln!("voice {} {:?}: level {:+.2} dB, pitch {:?} cents", voice + 1, name(voice), c.level_db, c.pitch_cents);
-        if voice == 0 {
-            assert!(c.level_db.abs() < 3.0, "voice 1: {c:?}");
+        eprintln!("voice {} {:?}: level {:+.2} dB, pitch {:?} cents, octaves off {}", voice + 1, name(voice), c.level_db, c.pitch_cents, c.octaves_off);
+        // every one in the right octave (the stock engine applies a voice's transpose: 2026-11-29), and within 2 dB but the sweep (128), whose level is its own
+        assert_eq!(c.octaves_off, 0, "voice {}: {c:?}", voice + 1);
+        if voice != 127 {
+            assert!(c.level_db.abs() < 2.0, "voice {}: {c:?}", voice + 1);
         }
     }
 }

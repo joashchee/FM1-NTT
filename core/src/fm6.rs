@@ -995,8 +995,12 @@ impl Voice {
 
     /// `new`, tuned as `tuning` says.
     pub fn with_tuning(t: &Tables, patch: &[u8; 156], midinote: i32, velocity: i32, tuning: Tuning) -> Voice {
-        let midinote = midinote.clamp(0, 127);
         let g = |i: usize| patch[i] as i32;
+        // the voice's TRANSPOSE (byte 144, 24 is none): the stock engine applies it, measured 2026-11-29 (`core/examples/stockparam.rs`: its preset 32, transposed +12,
+        // sounds an octave above the same voice in msfa, and its preset 6, -12, decays as a key an octave lower does), as a DX7 does; msfa leaves it to the caller, so the
+        // other tunings keep msfa's behaviour bit for bit
+        let midinote = if tuning == Tuning::Stock { midinote + g(144).min(48) - 24 } else { midinote };
+        let midinote = midinote.clamp(0, 127);
         let mut v = Voice {
             env: Default::default(),
             params: [OpParams::default(); 6],
