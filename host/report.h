@@ -572,6 +572,47 @@ static int report_sound_check(App *a, R3Report *r) {
     return n;
 }
 
+/* Runs (r3i6nos docs/DEVICE-REPORTS.md, "A report that must be run several times"): run 1 is the usual report; run 2 has the FM-1, or any USB MIDI keyboard,
+ * on the OTG port, and its usb section must find it. r3i6nos's menu passes R3I6NOS_REPORT_SETUP=k/n; then the file is r36s-report-run<k>.txt, its header says
+ * `run: k of n`, and a copy goes to r36s-report.txt (the latest). Without it (TOOLS, the command line) it is the one file as before, and the usb section says
+ * what it found without judging. */
+#define REPORT_RUNS 2
+static int report_run(void) {
+    const char *s = getenv("R3I6NOS_REPORT_SETUP");
+    int k = 0, n = 0;
+    if (!s || sscanf(s, "%d/%d", &k, &n) != 2 || n != REPORT_RUNS || k < 1 || k > n) return 0;
+    return k;
+}
+/* The usb section: the kernel's raw MIDI devices (what USB MIDI in reads) and the USB products seen. Run 2 must find a MIDI device. */
+static void report_usb(R3Report *r, int run, const App *a) {
+    r3_report_section(r, "usb");
+    char dir[200], list[400] = "";
+    const char *env = getenv("FM1NTT_MIDI_DIR");
+    snprintf(dir, sizeof dir, "%s", env && *env ? env : "/dev/snd");
+    int nm = 0;
+    DIR *d = opendir(dir);
+    struct dirent *e;
+    while (d && (e = readdir(d)) && nm < 8) {
+        if (!midi_in_isdev(e->d_name)) continue;
+        char l[48];
+        midi_in_dev_label(e->d_name, l, sizeof l);
+        size_t k = strlen(list);
+        snprintf(list + k, sizeof list - k, "%s%s (%s)", nm ? ", " : "", l, e->d_name);
+        nm++;
+    }
+    if (d) closedir(d);
+    const char *what = nm ? list : "none";
+    if (run == 2) r3_report_line(r, nm ? R3_PASS : R3_FAIL, "usb midi devices", "%d in %s: %s%s", nm, dir, what, nm ? "" : " (run 2 asks for the FM-1, or a USB MIDI keyboard, on the OTG port and switched on)");
+    else r3_report_line(r, R3_INFO, "usb midi devices", "%d in %s: %s", nm, dir, what);
+    char usb[6][28];
+    int nu = mon_read_usb(usb, 6);
+    char ul[200] = "";
+    for (int i = 0; i < nu; i++) { size_t k = strlen(ul); snprintf(ul + k, sizeof ul - k, "%s%s", i ? ", " : "", usb[i]); }
+    r3_report_line(r, R3_INFO, "usb products", "%d (hubs left out): %s", nu, nu ? ul : "none");
+    if (a && a->min_on) r3_report_line(r, R3_INFO, "usb midi in", "the app's reader has %d device%s open and has taken %llu messages this session (%llu dropped by its channel filter)", a->min.devs, a->min.devs == 1 ? "" : "s", (unsigned long long)a->min_routed, (unsigned long long)a->min_filtered);
+    else r3_report_line(r, R3_INFO, "usb midi in", "the app's reader is not running here (a command-line report, or FM1NTT_NO_MIDI_IN)");
+}
+
 /* One report. `fw` (may be NULL) is a firmware for the working window; the app's own loaded one is used when it has one. */
 static int device_report(App *a, const char *how, const char *fw, int fw_raw, char *result, size_t rn) {
     const int steps = 11;
@@ -580,8 +621,13 @@ static int device_report(App *a, const char *how, const char *fw, int fw_raw, ch
     R3Report r;
     memset(&r, 0, sizeof r);
     r.quiet = g_quiet_logs;
-    if (r3_report_open(&r, base, "FM1-NTT", fm1ntt_version(), "r36s-fm1ntt", how) != 0) { snprintf(result, rn, "Cannot write the report in %s: %s", base, strerror(errno)); return -1; }
-    r3_report_raw(&r, "# NEEDS: for the draw in mW: run on battery (unplug the charger)\n# NEEDS: for the working window: a firmware loaded, or given as --report FILE\n");
+    int run = report_run();
+    char fname[64];
+    snprintf(fname, sizeof fname, run ? "r36s-report-run%d.txt" : "r36s-report.txt", run);
+    if (r3_report_open_named(&r, base, fname, "FM1-NTT", fm1ntt_version(), "r36s-fm1ntt", how, NULL) != 0) { snprintf(result, rn, "Cannot write the report in %s: %s", base, strerror(errno)); return -1; }
+    if (run) { char rl[32]; snprintf(rl, sizeof rl, "run: %d of %d\n", run, REPORT_RUNS); r3_report_raw(&r, rl); }
+    r3_report_raw(&r, "# NEEDS: for the draw in mW: run on battery (unplug the charger)\n# NEEDS: for the working window: a firmware loaded, or given as --report FILE\n"
+                      "# RUNS: 2\n# RUN 1: nothing on the OTG port (the usual report)\n# RUN 2: the FM-1, or any USB MIDI keyboard, on the OTG port and switched on\n");
     report_progress("system", 1, steps, r.path);
     r3_report_system(&r);
     {   /* the app's memory before the report allocates anything of its own: a report run after a Rec demo in the same session reads higher than one run fresh */
@@ -800,11 +846,25 @@ static int device_report(App *a, const char *how, const char *fw, int fw_raw, ch
         if (n && n < sizeof why && k < sizeof t) snprintf(t + k, sizeof t - k, "; core 1 stopped: %s", why);
         r3_report_line(&r, R3_INFO, "core 1", t);
     }
+    report_usb(&r, run, a);
     r3_report_section(&r, "memory");
     report_progress("memory", 9, steps, r.path);
     r3_report_memory(&r);
     report_progress("done", steps, steps, r.path);
     int rc = r3_report_close(&r);
+    if (rc == 0 && run) {      /* the latest run is also r36s-report.txt */
+        char latest[340], tmp[350];
+        size_t n = 0;
+        char why[64];
+        snprintf(latest, sizeof latest, "%s/r36s-report.txt", base);
+        snprintf(tmp, sizeof tmp, "%s.tmp", latest);
+        uint8_t *buf = read_file(r.path, &n, why, sizeof why);
+        FILE *f = buf ? fopen(tmp, "wb") : NULL;
+        int ok = f && fwrite(buf, 1, n, f) == n;
+        if (f) ok &= fclose(f) == 0;
+        if (!ok || rename(tmp, latest) != 0) { unlink(tmp); rc = -1; }
+        free(buf);
+    }
     snprintf(result, rn, rc == 0 ? "Report written: %s (PASS %d FAIL %d)" : "Writing the report failed (%s)", rc == 0 ? r.path : r.tmp, r.pass, r.fail);
     return rc;
 }

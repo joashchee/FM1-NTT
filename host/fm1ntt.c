@@ -4848,7 +4848,8 @@ static int selftest(void) {
         if (rt) {
             char *txt = malloc(rn + 1); memcpy(txt, rt, rn); txt[rn] = 0;
             CHECK(strstr(txt, "# r3i6nos device report\napp: FM1-NTT ") == txt && strstr(txt, "\n# NEEDS: "));
-            const char *secs[] = {"== system ==", "== card ==", "== core ==", "== speed ==", "== screen ==", "== sound ==", "== files ==", "== mapping ==", "== power ==", "== memory ==", "== summary =="};
+            const char *secs[] = {"== system ==", "== card ==", "== core ==", "== speed ==", "== screen ==", "== sound ==", "== files ==", "== mapping ==", "== power ==", "== usb ==", "== memory ==", "== summary =="};
+            CHECK(strstr(txt, "\n# RUNS: 2\n# RUN 1: ") && strstr(txt, "\n# RUN 2: ") && !strstr(txt, "\nrun: ") && strstr(txt, "INFO usb midi devices: "));   /* no run given: one file, the usb lines say what they find */
             for (unsigned k = 0; k < sizeof secs / sizeof *secs; k++) CHECK(strstr(txt, secs[k]) != NULL);
             CHECK(strstr(txt, "FM-1 reference: the FM-1 itself runs about 12 h") != NULL);   /* the real machine's figures, to read the unit's against */
             CHECK(strstr(txt, "boot a machine:") && strstr(txt, "nop loop, interpreter:") && strstr(txt, "add loop, interpreter:") && strstr(txt, "\nPASS ") != NULL);
@@ -4857,6 +4858,29 @@ static int selftest(void) {
         }
         free(rt);
         char tmpr[340]; snprintf(tmpr, sizeof tmpr, "%s.tmp", rp); CHECK(!is_file(tmpr));
+        {   /* run 2 of 2 (r3i6nos's menu passes R3I6NOS_REPORT_SETUP): its own file, a copy as the latest, `run: 2 of 2`, and the MIDI device found (a FIFO named like one) */
+            char md[300], mf[340], r2[340];
+            snprintf(md, sizeof md, "%s/fakesnd", root); mkdir_p(md);
+            snprintf(mf, sizeof mf, "%s/midiC3D0", md); write_atomic(mf, (const uint8_t *)"", 0);
+            setenv("FM1NTT_MIDI_DIR", md, 1); setenv("R3I6NOS_REPORT_SETUP", "2/2", 1); setenv("R3I6NOS_REPORT_POWER_S", "0.3", 1);
+            CHECK(device_report(&a, "selftest", NULL, 0, res, sizeof res) == 0);
+            unsetenv("R3I6NOS_REPORT_POWER_S"); unsetenv("FM1NTT_MIDI_DIR");
+            snprintf(r2, sizeof r2, "%s/r36s-report-run2.txt", rbase);
+            size_t n2 = 0, nl = 0; char w2[64];
+            uint8_t *t2 = read_file(r2, &n2, w2, sizeof w2), *tl = read_file(rp, &nl, w2, sizeof w2);
+            CHECK(t2 && tl && n2 == nl && !memcmp(t2, tl, n2));
+            if (t2) { char *x = malloc(n2 + 1); memcpy(x, t2, n2); x[n2] = 0; CHECK(strstr(x, "\nrun: 2 of 2\n") && strstr(x, "PASS usb midi devices: 1 in ") && strstr(x, "(midiC3D0)")); free(x); }
+            free(t2); free(tl);
+            unlink(mf);
+            setenv("FM1NTT_MIDI_DIR", md, 1); setenv("R3I6NOS_REPORT_POWER_S", "0.3", 1);
+            CHECK(device_report(&a, "selftest", NULL, 0, res, sizeof res) == 0);           /* run 2 with nothing plugged in: the usb line fails and says what was asked */
+            unsetenv("R3I6NOS_REPORT_POWER_S"); unsetenv("FM1NTT_MIDI_DIR");
+            t2 = read_file(r2, &n2, w2, sizeof w2);
+            if (t2) { char *x = malloc(n2 + 1); memcpy(x, t2, n2); x[n2] = 0; CHECK(strstr(x, "FAIL usb midi devices: 0 in ") != NULL); free(x); } else CHECK(0);
+            free(t2);
+            setenv("R3I6NOS_REPORT_SETUP", "3/2", 1); CHECK(report_run() == 0); setenv("R3I6NOS_REPORT_SETUP", "1/3", 1); CHECK(report_run() == 0);   /* another app's run count: ignored */
+            unsetenv("R3I6NOS_REPORT_SETUP"); unlink(r2);
+        }
     }
     /* Rec demo: the lock, the run, the files, byte-identical twice, every hero feature named, the splash first */
     {
