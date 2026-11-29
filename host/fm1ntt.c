@@ -1461,7 +1461,7 @@ static void cpu_step(App *a, uint32_t n) {
     a->cpu_line = 0; a->brk_stopped = 0;
     char m[96];
     if (hit) snprintf(m, sizeof m, "Stepped %u: at the breakpoint %08X", (unsigned)ran, (unsigned)addr);
-    else if (ok) snprintf(m, sizeof m, "Stepped %u (paused): core %d at %08X", (unsigned)ran, a->cpu_sel, (unsigned)c.pc);
+    else if (ok) { const char *nm = px_addr_name(c.pc); snprintf(m, sizeof m, "Stepped %u (paused): core %d at %08X%s%s", (unsigned)ran, a->cpu_sel, (unsigned)c.pc, nm ? ", " : "", nm ? nm : ""); }
     else snprintf(m, sizeof m, "Stepped %u (paused)", (unsigned)ran);
     say(a, hit ? 1 : 0, "%s", m);
 }
@@ -4594,6 +4594,8 @@ static int selftest(void) {
         act(&a, A_OK); CHECK(!a.mem_edit);
         a.mem_region = 1;
     }
+    CHECK(px_addr_name(0x01C7FE10u) && !strcmp(px_addr_name(0x01C7FE10u), "VECTOR TABLE") && px_addr_name(0x01C7FDFFu) && !strcmp(px_addr_name(0x01EEF004u), "INTERRUPT CONTROLLER")
+          && !strcmp(px_addr_name(0x00050040u), "GPIO PORTS A-H") && !px_addr_name(0x01C00000u) && !px_addr_name(0x02000120u) && !strcmp(px_addr_name(0xFFC00404u), "MASK ROM"));   /* the map's names (docs/HARDWARE.md) */
     {   /* SOUND's scope windows: R1 + right widens (23, 93, 186 ms, then back), each column the band of its samples */
         int ed = a.ed_on; a.ed_on = 0; a.panel = PANEL_SOUND; a.scope_win = 0;
         for (int i = 0; i < SCOPE_RING; i++) a.scope_ring[i] = (int16_t)(i % 2 ? 1000 : -1000);

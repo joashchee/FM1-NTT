@@ -208,6 +208,22 @@ static const char *const PX_BUTTON_NAMES[14] = {"OCT-", "OCT+", "FX", "SCL", "EN
 static const char *const PX_ENCODER_NAMES[7] = {"SELECT", "ALGORITHM", "KNOB1", "KNOB2", "KNOB3", "KNOB4", "PRESETS"};
 static const char *const PX_REGION_NAMES[3] = {"RAM", "XIP IMAGE", "FLASH"};
 
+/* What is known to sit at an address (the FM-1 dev wiki and the SDK, docs/HARDWARE.md); NULL where nothing is named. The MEMORY panel names the view's first
+ * row, a step names where the pc landed. Peripheral blocks are named for a step only: MEMORY reads no peripheral. */
+typedef struct { uint32_t lo, hi; const char *name; } PxAddrName;
+static const PxAddrName PX_ADDR_NAMES[] = {
+    {0x00040200u, 0x00040300u, "FLASH CONTROLLER (SFC)"}, {0x00040300u, 0x00040400u, "XIP DECRYPTION"}, {0x00041200u, 0x00041300u, "AES"},
+    {0x00050000u, 0x00050200u, "GPIO PORTS A-H"}, {0x00051000u, 0x00051100u, "PIN MUX"},
+    {0x01C02000u, 0x01C0A800u, "BOOTLOADER"}, {0x01C0A800u, 0x01C10000u, "STAGED UPDATER"},
+    {0x01C7FD50u, 0x01C7FE00u, "BOOT INFO, UPDATE MAILBOX"}, {0x01C7FE00u, 0x01C80000u, "VECTOR TABLE"},
+    {0x01EEE000u, 0x01EEF000u, "CPU CONTROL BLOCK"}, {0x01EEF000u, 0x01EF0000u, "INTERRUPT CONTROLLER"}, {0x01F28000u, 0x01F30000u, "DATA CACHE WAYS"},
+    {0x02000000u, 0x02000120u, "IMAGE HEAD"}, {0xFFC00000u, 0xFFFFFFFFu, "MASK ROM"},
+};
+static inline const char *px_addr_name(uint32_t a) {
+    for (size_t i = 0; i < sizeof PX_ADDR_NAMES / sizeof *PX_ADDR_NAMES; i++) if (a >= PX_ADDR_NAMES[i].lo && a < PX_ADDR_NAMES[i].hi) return PX_ADDR_NAMES[i].name;
+    return NULL;
+}
+
 enum { ED_ROWS = 24 };   /* the instrument editor's rows on a page */
 enum { PX_CODE_LINES = 16 };
 enum { PX_NAME = 48, PX_MAX_FILES = 64, PX_MAX_TOOLS = 17, PX_SCOPE = 240, PX_MEM_BYTES = 256, PX_CONSOLE_BYTES = 1024, PX_MIDI_LOG = 48, PX_MENU_MAX = 12 };
@@ -610,12 +626,16 @@ static inline void px_panel_memory(uint32_t *c, PxRect r, const UiState *u, int 
     if (narrow) {
         snprintf(line, sizeof line, "CHIP %08X", (unsigned)u->mem_base); px_text(c, x, r.y + 20, line, C_TEXT, 1, w);
         snprintf(line, sizeof line, "OFFSET %06X", (unsigned)u->mem_off); px_text(c, x, r.y + 32, line, C_TEXT, 1, w);
-        snprintf(line, sizeof line, "SIZE %X", (unsigned)u->mem_size); px_text(c, x, r.y + 44, line, C_DIM, 1, w);
+        const char *nm = u->mem_region == 0 ? px_addr_name(u->mem_base + u->mem_off) : NULL;
+        if (nm) px_text(c, x, r.y + 44, nm, C_HEAD, 1, w);
+        else { snprintf(line, sizeof line, "SIZE %X", (unsigned)u->mem_size); px_text(c, x, r.y + 44, line, C_DIM, 1, w); }
     } else {
         snprintf(line, sizeof line, "CHIP %08X  OFFSET %06X", (unsigned)u->mem_base, (unsigned)u->mem_off);
         px_text(c, x, r.y + 20, line, C_TEXT, 1, w);
         snprintf(line, sizeof line, "SIZE %X BYTES", (unsigned)u->mem_size);
-        px_text(c, x, r.y + 32, line, C_DIM, 1, w);
+        int ex = px_text(c, x, r.y + 32, line, C_DIM, 1, w);
+        const char *nm = u->mem_region == 0 ? px_addr_name(u->mem_base + u->mem_off) : NULL;     /* what the first row is, where the map names it */
+        if (nm) px_text(c, ex + 12, r.y + 32, nm, C_HEAD, 1, x + w - ex - 12);
     }
     int top = narrow ? 68 : 56;
     px_box(c, (PxRect){r.x + 4, r.y + top, r.w - 8, rows * 11 + 14}, NULL);
