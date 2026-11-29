@@ -4,6 +4,7 @@ Add a bullet whenever a change lands. Newest first.
 
 ## Unreleased
 
+- 2026-11-29 (core tests): **determinism on a real firmware** (`core/tests/determinism.rs`): the bundled UNTRUE STEP with scripted input gives the same audio, screens, flash and CPU twice, with the interpreter and with the JIT, and the JIT's sound and screens equal the interpreter's.
 - 2026-11-29 (core example, docs): **the stock 016's region table** read from its package (`core/examples/regions.rs`): VM `0xBA000`, a new SEQ64 area, BTIF `0xEC000`, USER `0xED000` to `0xFF000`; `DX7.bin` holds the 128 presets.
 - 2026-11-29 (docs): **FM-1 Studio's firmware gallery checked**: AURORA, FMINI-1, GR!MM and FM-106 added to the watch list with their licence reads (AURORA and GR!MM embed CC BY 4.0 wavetables; FMINI-1 and FM-106 are Pack candidates); GR!MM's doubt about Felucca's F1..F8 voices noted for the Pack.
 - 2026-11-29 (docs): the watch list's new releases (Melodee v2.0.0-beta.1, X0X v1.3, Compás v1.3) read: their reasons for being left out stand; `firmware-watchlist.tsv` marks them seen.
