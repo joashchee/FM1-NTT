@@ -25,5 +25,6 @@ name = "fm1ntt-core"
 version = "0.2.0"
 dependencies = [
  "fm1-core",
+ "fm1-isa",
  "fm1-soc",
 ]

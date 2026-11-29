@@ -34,6 +34,17 @@ pub enum Region {
     Flash,
 }
 
+/// One instruction of `Machine::disasm`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DisLine {
+    pub addr: u32,
+    pub len: u8,
+    /// its bytes, the first `len` of them
+    pub bytes: [u8; 8],
+    /// the table's form, `None` when the word does not decode
+    pub form: Option<&'static str>,
+}
+
 /// One core's visible state.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CpuView {
@@ -468,6 +479,38 @@ impl Machine {
         Some(CpuView { pc: c.pc, sp: c.sp, flags: c.flags, regs: c.regs, insns: c.insn_count })
     }
 
+    /// Up to `n` instructions from `addr` on, as the vendored instruction table reads them: each one's address, length, bytes and form (`R = R + R`,
+    /// `goto -#i`: the table's syntax, without the operands' values, which it does not print), or `None` for words it cannot decode (then 2 bytes are
+    /// stepped over). Reads RAM or the execute-in-place image only, never a peripheral; an address in neither ends the list.
+    pub fn disasm(&self, addr: u32, n: usize) -> Vec<DisLine> {
+        let mut out = Vec::new();
+        let mut a = addr;
+        for _ in 0..n.min(256) {
+            let (base, size, region) = if (RAM_BASE..RAM_BASE + RAM_SIZE as u32).contains(&a) {
+                (RAM_BASE, RAM_SIZE, Region::Ram)
+            } else if a >= fm1_soc::XIP_BASE && ((a - fm1_soc::XIP_BASE) as usize) < self.soc.xip.len() {
+                (fm1_soc::XIP_BASE, self.soc.xip.len(), Region::Xip)
+            } else {
+                break;
+            };
+            let off = (a - base) as usize;
+            let mut win = [0u8; 8];
+            let got = self.read_mem(region, off, &mut win);
+            if got < 2 || off >= size {
+                break;
+            }
+            let (len, form) = match fm1_isa::decode_bytes(&win[..got], a) {
+                Ok(i) if i.len() > 0 && usize::from(i.len()) <= got => (i.len(), Some(i.syntax())),
+                _ => (2, None),
+            };
+            let mut bytes = [0u8; 8];
+            bytes[..usize::from(len)].copy_from_slice(&win[..usize::from(len)]);
+            out.push(DisLine { addr: a, len, bytes, form });
+            a = a.wrapping_add(u32::from(len));
+        }
+        out
+    }
+
     /// The region's size in bytes, and the address it has on the chip.
     pub fn region(&self, r: Region) -> (u32, usize) {
         match r {
@@ -643,6 +686,26 @@ mod tests {
 
     /// A firmware's word load at the last bytes of RAM used to panic in the vendored `Ram` (a release build of the C API aborts on a panic): rule 5. Assembled with pi32v2-isa's assembler:
     /// `r1 = 0x01CFFFFE; r0 = [r1+0]; r2 = 0x600D; r3 = 0x01C30000; [r3+0] = r2; 1: goto 1b`. Bytes past the end read as 0 (an invention, VENDORED.md): the program runs on to its marker.
+    #[test]
+    fn the_listing_reads_the_benchmark_loop() {
+        let m = Machine::from_raw(crate::bench::add_loop_image(), crate::bench::ENTRY).unwrap();
+        let l = m.disasm(crate::bench::ENTRY, 6);
+        assert_eq!(l.len(), 6);
+        assert!(l[..4].iter().all(|d| d.len == 4 && d.form == Some("R = R + R")));
+        assert_eq!((l[4].addr, l[4].len, &l[4].bytes[..2]), (crate::bench::ENTRY + 16, 2, &[0xf7u8, 0x97][..]));
+        assert!(l[4].form.is_some_and(|f| f.starts_with("goto")));
+        assert_eq!(l[5].form, Some("nop")); // the zeros after it
+        // outside RAM and the image: nothing; at the image's last byte: no whole instruction
+        assert!(m.disasm(0x4000_0000, 4).is_empty());
+        let (xb, xs) = m.region(Region::Xip);
+        assert!(m.disasm(xb + xs as u32 - 1, 4).is_empty());
+        // garbage decodes or is stepped over two bytes at a time, never a panic
+        let g = Machine::from_raw((0..4096u32).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8).collect(), crate::bench::ENTRY).unwrap();
+        let l = g.disasm(crate::bench::ENTRY, 256);
+        assert_eq!(l.len(), 256);
+        assert!(l.windows(2).all(|w| w[1].addr == w[0].addr + u32::from(w[0].len)));
+    }
+
     #[test]
     fn a_word_access_across_the_end_of_ram_is_not_a_crash() {
         let hex = "c1fffeffcf01106042e00d60c3ff0000c301b260f79f";

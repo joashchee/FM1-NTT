@@ -52,6 +52,7 @@ typedef struct { uint32_t pc, sp, flags; uint32_t regs[16]; uint64_t insns; } Fm
 int fm1ntt_cpu(fm1ntt_machine *m, int core, Fm1Cpu *out);                                   /* core 0 or 1; 0 when there is none */
 int fm1ntt_region(fm1ntt_machine *m, int region, uint32_t *base, size_t *size);              /* its chip address and size */
 size_t fm1ntt_read_mem(fm1ntt_machine *m, int region, size_t offset, uint8_t *out, size_t len); /* reads no peripheral */
+int fm1ntt_disasm(fm1ntt_machine *m, uint32_t addr, int n, char *out, size_t cap);           /* up to n instructions from addr, a line each ("ADDR  HEX  FORM"); the lines written */
 size_t fm1ntt_console(fm1ntt_machine *m, uint8_t *out, size_t cap);                         /* the last bytes the firmware wrote */
 void fm1ntt_midi_stats(fm1ntt_machine *m, uint64_t *queued, uint64_t *dropped);
 void fm1ntt_reset(fm1ntt_machine *m);                                                       /* power-on again, same firmware */

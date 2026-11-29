@@ -177,6 +177,37 @@ pub unsafe extern "C" fn fm1ntt_jit(h: *mut Handle, on: c_int) {
     with(h, (), |m| m.set_jit(on != 0));
 }
 
+/// Up to `n` instructions from `addr` as text into `out` (NUL-terminated), a line each: the address, the bytes and the vendored table's form
+/// (`02000120  E0B4 1010  R = R + R`), `??` for a word it cannot decode. RAM and the image only. Returns the lines written; 0 when `h` or `out` is null.
+///
+/// # Safety
+/// `h` is live or null; `out` has room for `cap` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn fm1ntt_disasm(h: *mut Handle, addr: u32, n: c_int, out: *mut c_char, cap: usize) -> c_int {
+    if out.is_null() || cap == 0 {
+        return 0;
+    }
+    *out = 0;
+    let lines = with(h, Vec::new(), |m| m.disasm(addr, n.clamp(0, 256) as usize));
+    let mut text = String::new();
+    let mut k = 0;
+    for d in &lines {
+        let mut hex = String::new();
+        for i in (0..usize::from(d.len)).step_by(2) {
+            hex.push_str(&format!("{:02X}{:02X} ", d.bytes[i + 1], d.bytes[i]));
+        }
+        let line = format!("{:08X}  {:<15}{}\n", d.addr, hex, d.form.unwrap_or("??"));
+        if text.len() + line.len() + 1 > cap {
+            break;
+        }
+        text.push_str(&line);
+        k += 1;
+    }
+    std::ptr::copy_nonoverlapping(text.as_ptr(), out as *mut u8, text.len());
+    *out.add(text.len()) = 0;
+    k
+}
+
 /// The vendored core's loop skip, on by default: a benchmark of dispatch speed turns it off (`Machine::set_loop_skip`). Kept across a reset.
 ///
 /// # Safety

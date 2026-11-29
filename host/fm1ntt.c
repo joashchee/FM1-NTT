@@ -1915,6 +1915,19 @@ static void fill_ui(App *a, UiState *u, int use_lock) {
                 p->pc = c.pc; p->sp = c.sp; p->flags = c.flags; p->insns = c.insns;
                 memcpy(p->regs, c.regs, sizeof p->regs);
             }
+        u->code_n = 0;
+        if (a->panel == PANEL_CPU && a->cpu_sel < u->ncpu) {     /* the listing at the chosen core's pc: read only while the panel shows */
+            static char dis[PX_CODE_LINES * 64];
+            int n = fm1ntt_disasm(a->m, u->cpu[a->cpu_sel].pc, PX_CODE_LINES, dis, sizeof dis);
+            char *q = dis;
+            for (int k = 0; k < n && k < PX_CODE_LINES; k++) {
+                char *nl = strchr(q, '\n');
+                if (!nl) break;
+                *nl = 0;
+                snprintf(u->code[u->code_n++], sizeof u->code[0], "%s", q);
+                q = nl + 1;
+            }
+        }
         u->jit = fm1ntt_jit_on(a->m);
         u->pace = fm1ntt_pace_level(a->m);
         fm1ntt_midi_stats(a->m, &u->midi_queued, &u->midi_dropped);
@@ -4326,9 +4339,18 @@ static int selftest(void) {
     fill_ui(&a, ui, 0);
     CHECK(ui->ncpu >= 1 && (!strcmp(ui->run_state, "RUN") || !strcmp(ui->run_state, "HALT")));
     CHECK(ui->nfiles == 3 && ui->files[1][0] == '*' && ui->ntools == NTOOLS && strstr(ui->tools[14], "REMEMBER") != NULL && strstr(ui->tools[15], "FLASH CHIP") != NULL && strstr(ui->tools[16], "CORE 1") != NULL);   /* Quit is not a TOOLS row: leaving is the main menu's */
+    {   /* the listing starts at the pc (when that is in RAM or the image), and is read only while CPU shows */
+        char pcs[12]; snprintf(pcs, sizeof pcs, "%08X", (unsigned)ui->cpu[0].pc);
+        uint32_t xb = 0; size_t xs = 0; fm1ntt_region(a.m, 1, &xb, &xs);
+        int in_img = ui->cpu[0].pc >= xb && ui->cpu[0].pc + 2 <= xb + xs;
+        CHECK(!in_img || (ui->code_n >= 1 && !strncmp(ui->code[0], pcs, 8)));
+        char dis[2048]; CHECK(fm1ntt_disasm(NULL, xb, 4, dis, sizeof dis) == 0 && dis[0] == 0 && fm1ntt_disasm(a.m, xb, 4, NULL, 0) == 0);   /* null-tolerant */
+        CHECK(fm1ntt_disasm(a.m, xb, 4, dis, sizeof dis) == 4 && strncmp(dis, "02000000  ", 10) == 0);
+    }
     a.cpu_sel = 0; act(&a, A_LEFT); CHECK(a.cpu_sel == 1); act(&a, A_UP); CHECK(a.cpu_sel == 0);
     a.panel = PANEL_MEMORY; a.mem_region = 1;
     fill_ui(&a, ui, 0);
+    CHECK(ui->code_n == 0);
     CHECK(ui->mem_n == 256 && ui->mem[0] == 0xAA && ui->mem_base == 0x02000000u);
     act(&a, A_UP); CHECK(a.mem_off == 0);                                      /* clamped at the start */
     act(&a, A_DOWN); CHECK(a.mem_off == 8);

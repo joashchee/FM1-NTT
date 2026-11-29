@@ -208,6 +208,7 @@ static const char *const PX_ENCODER_NAMES[7] = {"SELECT", "ALGORITHM", "KNOB1", 
 static const char *const PX_REGION_NAMES[3] = {"RAM", "XIP IMAGE", "FLASH"};
 
 enum { ED_ROWS = 24 };   /* the instrument editor's rows on a page */
+enum { PX_CODE_LINES = 16 };
 enum { PX_NAME = 48, PX_MAX_FILES = 64, PX_MAX_TOOLS = 17, PX_SCOPE = 240, PX_MEM_BYTES = 256, PX_CONSOLE_BYTES = 1024, PX_MIDI_LOG = 48, PX_MENU_MAX = 12 };
 
 typedef struct { uint32_t pc, sp, flags, regs[16]; uint64_t insns; } PxCpu;
@@ -234,6 +235,8 @@ typedef struct {
     int nfiles, file_sel;               /* the files only */
     /* cpu */
     PxCpu cpu[2];
+    char code[PX_CODE_LINES][64];     /* the CPU panel's listing from the chosen core's pc ("ADDR  HEX  FORM"), code_n lines */
+    int code_n;
     int ncpu, cpu_sel;
     double ips, speed;                  /* instructions a second, emulated time over real time */
     int jit, pace;
@@ -569,6 +572,19 @@ static inline void px_panel_cpu(uint32_t *c, PxRect r, const UiState *u, int nar
     } else {
         snprintf(line, sizeof line, "JIT %s  PACE %d  STATE %s", u->jit ? "ON" : "OFF", u->pace, px_state_of(u));
         px_text(c, x, sy + 36, line, px_state_col(u), 1, w);
+    }
+    /* the code at the pc: the form each instruction has in the vendored table (operand values are not printed: the table does not give them) */
+    int cy = sy + (narrow ? 82 : 70), bottom = r.y + r.h - 20;         /* above the foot line */
+    int rows = (bottom - cy - 16) / 11;
+    if (rows > PX_CODE_LINES) rows = PX_CODE_LINES;
+    if (rows >= 2) {
+        px_box(c, (PxRect){r.x + 4, cy, r.w - 8, rows * 11 + 14}, "CODE AT PC");
+        if (!u->code_n) px_text(c, x, cy + 12, u->ncpu ? "NOT IN RAM OR THE IMAGE" : "NO FIRMWARE", C_DIM, 1, w);
+        for (int i = 0; i < u->code_n && i < rows; i++) {
+            const char *t = u->code[i];
+            if (narrow && strlen(t) > 25) t += 25;          /* narrow: the form only (the address is the pc above) */
+            px_text(c, x, cy + 12 + i * 11, t, i == 0 ? C_HEAD : C_TEXT, 1, w);
+        }
     }
 }
 
