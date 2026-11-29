@@ -33,6 +33,19 @@ fn main() -> ExitCode {
             println!("  unpacked DX7 voices (155 bytes, stride {stride}) @ app+{off:#x}: {} voices, first {:?}", names.len(), &names[..names.len().min(6)]);
         }
     }
+    if let Ok(app) = extract::app_image(&bytes) {
+        for t in extract::find_param_tables(&app, 8) {
+            println!("  parameter table @ app+{:#x} (chip {:#010x}): {} rows", t.offset, extract::APP_BASE + t.offset as u32, t.rows.len());
+            for r in &t.rows {
+                let vals = if r.values.is_empty() { String::new() } else { format!("  [{}]", r.values.join(", ")) };
+                println!("    {:<12} {:>5} to {:<5} default {:<5}{}{}", r.name, r.lo, r.hi, r.def, if r.unit.is_empty() { "" } else { " unit " }, r.unit.trim()) ;
+                if !vals.is_empty() { println!("      {}", &vals[2..]); }
+            }
+        }
+        let lists = extract::find_name_lists(&app, 4);
+        println!("{} name lists of 4+ (first 12):", lists.len());
+        for (o, l) in lists.iter().take(12) { println!("  app+{o:#x}: {}", l.join(", ")); }
+    }
     println!("{} strings of {}+ characters (first 30):", r.strings.len(), extract::MIN_STRING);
     for (o, s) in r.strings.iter().take(30) { println!("  {o:#09x} {s}"); }
     if let Some(dir) = dump {

@@ -4,6 +4,7 @@ Add a bullet whenever a change lands. Newest first.
 
 ## Unreleased
 
+- 2026-11-30 (core, docs): **ground truth from the bundled firmwares**: their MIT source read beside their binaries; the parameter tables (names, ranges, defaults, value names, units) and name lists are found by `extract::find_param_tables` and `find_name_lists` (printed by `fwx`), tested against the source for all five (`core/tests/ground_truth.rs`); where each sits in `docs/PORTING-UI.md`.
 - 2026-11-30 (host): **a play screen for Solo**: with no firmware heard, the FM-1's screen shows the voice (name, algorithm, feedback, the six operators' levels and ratios), a page of the voice list and the voices sounding. `--screenshot --preview` with no firmware now shows Solo, as Start on SOUND does. The SOUND preview's hint no longer names the old note-row keys.
 - 2026-11-30 (core, host): **the fm6 preview takes its notes from the lock-free queue** (`fm1ntt_fm6_render_events`), as an instrument does: each note at its own frame, no lock with the UI. **`scripts/sanitize.sh`**: the host's full self-test under ASan and UBSan in Debian 12 under Docker (ok, no report).
 - 2026-11-30 (host): **benchmark workload 5**: the firmware windows play a fixed input script (notes, a chord, an encoder click, a MIDI note) by the emulated clock instead of idling, so platforms time the same firmware playing the same notes; `fw.*` lines of workload 4 no longer compare.

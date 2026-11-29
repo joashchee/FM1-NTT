@@ -170,6 +170,107 @@ pub fn find_strings(image: &[u8], min: usize) -> Vec<(usize, String)> {
     out
 }
 
+/// Where the app image sits for the CPU (the execute-in-place window): a pointer in the image is this plus an offset in it.
+pub const APP_BASE: u32 = 0x0200_0000;
+/// The most parameter tables and name lists `find_param_tables` and `find_name_lists` return.
+pub const MAX_TABLES: usize = 64;
+
+/// One row of a parameter table: what the screen calls it, its range and default, the names of its values (when it has them) and its unit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParamRow {
+    pub name: String,
+    pub lo: i16,
+    pub hi: i16,
+    pub def: i16,
+    pub values: Vec<String>,
+    pub unit: String,
+}
+
+/// A run of parameter rows at `offset` in the app image.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParamTable {
+    pub offset: usize,
+    pub rows: Vec<ParamRow>,
+}
+
+/// A NUL-terminated printable string at a chip address inside the image, at most `max` characters; `None` for anything else.
+fn cstr_at(image: &[u8], addr: u32, max: usize) -> Option<String> {
+    let off = addr.checked_sub(APP_BASE)? as usize;
+    let rest = image.get(off..)?;
+    let end = rest.iter().take(max + 1).position(|&b| b == 0)?;
+    let s = &rest[..end];
+    s.iter().all(|b| (0x20..0x7f).contains(b)).then(|| String::from_utf8_lossy(s).into_owned())
+}
+
+fn word(image: &[u8], at: usize) -> Option<u32> {
+    image.get(at..at + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+}
+
+/// The 20-byte parameter record the five haunted-fm1 firmwares share (their MIT source, `lib/hdsp.h`'s `hp_t`, compiled for pi32v2: a name pointer, `lo`, `hi` and
+/// `def` as 16-bit, two bytes of padding, a pointer to `hi - lo + 1` value names or 0, a pointer to a unit or 0), read at `at`; `None` where the bytes cannot be one.
+fn param_row(image: &[u8], at: usize) -> Option<ParamRow> {
+    let name = cstr_at(image, word(image, at)?, 32).filter(|n| n.chars().any(|c| c.is_ascii_alphabetic()))?;
+    let h = |k: usize| image.get(at + k..at + k + 2).map(|b| i16::from_le_bytes([b[0], b[1]]));
+    let (lo, hi, def) = (h(4)?, h(6)?, h(8)?);
+    if lo > hi || def < lo || def > hi {
+        return None;
+    }
+    let (names, unit) = (word(image, at + 12)?, word(image, at + 16)?);
+    let mut values = Vec::new();
+    if names != 0 {
+        let n = (i32::from(hi) - i32::from(lo) + 1) as usize;
+        let off = names.checked_sub(APP_BASE)? as usize;
+        if n > 64 || !off.is_multiple_of(4) {
+            return None;
+        }
+        for k in 0..n {
+            values.push(cstr_at(image, word(image, off + 4 * k)?, 32)?);
+        }
+    }
+    let unit = if unit == 0 { String::new() } else { cstr_at(image, unit, 8)? };
+    Some(ParamRow { name, lo, hi, def, values, unit })
+}
+
+/// Parameter tables in an app image: runs of at least `min_rows` records in the layout of `param_row`, at 4-byte steps, at most [`MAX_TABLES`]. What a port reads its knobs'
+/// names, ranges and defaults from, for a firmware of that family (docs/PORTING-UI.md, "Ground truth from the permissive firmwares").
+pub fn find_param_tables(image: &[u8], min_rows: usize) -> Vec<ParamTable> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at + 20 <= image.len() && out.len() < MAX_TABLES {
+        let mut rows = Vec::new();
+        while let Some(r) = param_row(image, at + rows.len() * 20) {
+            rows.push(r);
+        }
+        if rows.len() >= min_rows.max(1) {
+            at += rows.len() * 20;
+            out.push(ParamTable { offset: at - rows.len() * 20, rows });
+        } else {
+            at += 4;
+        }
+    }
+    out
+}
+
+/// Lists of names in an app image: runs of at least `min` consecutive pointers (4-byte steps) to short strings with a letter in them (page names, lane names, value
+/// names), with the offset of the first pointer, at most [`MAX_TABLES`].
+pub fn find_name_lists(image: &[u8], min: usize) -> Vec<(usize, Vec<String>)> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at + 4 <= image.len() && out.len() < MAX_TABLES {
+        let mut names = Vec::new();
+        while let Some(n) = word(image, at + names.len() * 4).and_then(|p| cstr_at(image, p, 24)).filter(|n| n.chars().any(|c| c.is_ascii_alphabetic())) {
+            names.push(n);
+        }
+        if names.len() >= min.max(2) {
+            at += names.len() * 4;
+            out.push((at - names.len() * 4, names));
+        } else {
+            at += 4;
+        }
+    }
+    out
+}
+
 /// What is in a firmware package. A refusal says why; nothing here panics on bad bytes.
 pub fn report(bytes: &[u8], min_run: usize) -> Result<Report> {
     check_size(bytes)?;

@@ -154,6 +154,27 @@ stays in Rust, by name (rule: no scripting).
 **Order that makes sense:** finish the UI chain on a firmware with no generator (phase 11), then the VNL-1 voices one at a time (each is useful alone: an
 organ, a drum kit), then the generator last. VNL-1 stays in the Pack tier throughout (GPL-3.0-only as a whole), and a port of it carries the same.
 
+## 6b. Ground truth from the permissive firmwares (2026-11-30)
+
+The five bundled haunted-fm1 firmwares are MIT (`bundled-firmware/haunted-fm1/`), so their source was read, at the built-from commit `b7485a1` (`github.com/davidpryan/haunted-fm1`,
+fetched into a scratch folder, not kept here), and set beside the decrypted app images (`fwx --dump`). What a `.fwsc` of this family holds, found the same way in all five:
+
+- **The app image is what the CPU sees at `0x02000000`** (`extract::APP_BASE`): every pointer in a table is that plus an offset in the image, so a table is read by following
+  absolute `0x0200xxxx` words. Strings are plain NUL-terminated ASCII, as the source writes them (mixed case kept: "Loose", "Sub decay").
+- **The parameter table** (each firmware's `EN_PARAMS`, `lib/hdsp.h`'s `hp_t`) is a run of **20-byte records**: a name pointer, `lo`, `hi`, `def` as little-endian 16-bit,
+  two bytes of padding, a pointer to `hi - lo + 1` value-name pointers (or 0 for a number), a pointer to a unit string (or 0). Found at app+`0x1C88C` (UNTRUE STEP,
+  40 rows), `0x17F3C` (WORN TAPE, 40), `0x1AB7C` (HALF-LIGHT, 40), `0x1B27C` (MIDNIGHT ROUTE, 57), `0x1964C` (VOICEMAIL, 40); one table each, every row and every value name
+  as the source declares it, and the defaults are what the running firmware's screen shows (UNTRUE STEP's home page: Loose 30, Ghosts 30, Duck 45, Dust 40).
+- **Page and lane names** are arrays of string pointers (UNTRUE STEP's `VIEW_NAME` at app+`0x10144`: Groove, Decay, Drag, Events, Pad, Sub, Leave, Key, Kit; `LANE_NAME`
+  KICK to PAD), which `extract::find_name_lists` finds as runs of pointers to short strings.
+- **The page-to-knob map** (`VIEW_KNOB`, 9 pages x 4 knobs of parameter indices, `int8_t`) is 36 bytes right after the `VIEW_NAME` pointers (app+`0x10168`): here the bytes
+  3 to 38 in order, since the source lists the parameters in page order. A byte table like this has no pointers to anchor it; it is found by being next to the names.
+
+**What the extractor does with it** (`core/src/extract.rs`): `find_param_tables` and `find_name_lists`, printed by `fwx`; `core/tests/ground_truth.rs` holds each firmware's
+first rows (names, ranges, defaults, value-name counts) and UNTRUE STEP's page and lane names to what is found, and runs both scanners over random bytes and self-pointing
+words. **The record layout is this family's** (the shared `hdsp.h`); a firmware built on another base keeps its tables in its own layout, so for those the scanners find
+only the name lists until a second family's layout is read the same way (an MIT or Apache firmware with source, never a GPL one's source: rule 3).
+
 ## 7. Rules this relies on
 
 Rule 1 (say what was not run: nothing here ran on an R36S; the sweep ran on the Mac); rule 2 and `docs/PORTING.md` (a port inherits the licence; GPL goes to
