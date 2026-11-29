@@ -108,6 +108,10 @@ pub struct Machine {
     opts: Opts,
     /// where the queued MIDI of `render_events` falls in a buffer (evq.rs)
     clock: crate::evq::Clock,
+    /// a breakpoint: (core, address); while one is set `render` runs an instruction at a time and stops when that core's pc reaches it
+    brk: Option<(usize, u32)>,
+    /// the breakpoint was reached (cleared by `take_break_hit`)
+    brk_hit: bool,
 }
 
 impl Machine {
@@ -135,7 +139,7 @@ impl Machine {
     fn boot(image: Vec<u8>, entry: u32, stock: Option<(Vec<u8>, fm1_soc::Board)>, identity: String) -> Machine {
         let boot = Boot { image, entry, stock };
         let (soc, cpu) = Machine::build(&boot, Opts::DEFAULT);
-        Machine { boot, cpu, cpu1: None, soc, pending_tick: false, audio: VecDeque::new(), halted: false, started: false, keys: 0, instructions: 0, identity, pace: 0, opts: Opts::DEFAULT, clock: crate::evq::Clock::new() }
+        Machine { boot, cpu, cpu1: None, soc, pending_tick: false, audio: VecDeque::new(), halted: false, started: false, keys: 0, instructions: 0, identity, pace: 0, opts: Opts::DEFAULT, clock: crate::evq::Clock::new(), brk: None, brk_hit: false }
     }
 
     /// Back to power-on with the same firmware: the emulated flash returns to what the package carried, and the inputs are released.
@@ -152,6 +156,7 @@ impl Machine {
         self.started = false;
         self.keys = 0;
         self.instructions = 0;
+        self.brk_hit = false;
     }
 
     /// The emulated external flash (1 MiB): what a firmware saved its patches and settings into.
@@ -246,6 +251,17 @@ impl Machine {
         let frames = out.len() / 2;
         let mut spent = 0u32;
         while spent < max_insns && !self.halted && self.audio.len() / 2 < frames {
+            if self.brk.is_some() {
+                if self.brk_hit {
+                    break; // (stopped at the breakpoint: the host pauses; nothing runs until it is cleared or stepped past)
+                }
+                let (ran, hit) = self.step_inner(SLICE.min(max_insns - spent), self.brk);
+                spent += ran.max(1);
+                if hit {
+                    self.brk_hit = true;
+                }
+                continue;
+            }
             self.run(SLICE);
             spent += SLICE;
             self.audio.extend(self.soc.periph.audio.drain(..));
@@ -305,6 +321,85 @@ impl Machine {
         while let Some(m) = q.pop() {
             self.apply(&m);
         }
+    }
+
+    /// Runs up to `n` instructions (at most 1,000,000) one at a time through the interpreter (the JIT is set aside for them), core 1 alongside core 0 as
+    /// always, and stops early when the pc of `stop`'s core reaches its address after at least one instruction. Returns the instructions run (core 0's
+    /// count) and whether it stopped there. The sound it makes is kept for the next `render`, as much as one second of it. What a debugger's step is.
+    /// A machine stopped at its breakpoint is let go by a step (the breakpoint stays set).
+    pub fn step(&mut self, n: u32, stop: Option<(usize, u32)>) -> (u32, bool) {
+        if n > 0 {
+            self.brk_hit = false; // (stepped past a breakpoint that stopped it: `render` runs again, and stops when the pc comes back)
+        }
+        let (ran, hit) = self.step_inner(n.min(1_000_000), stop);
+        self.instructions += u64::from(ran);
+        (ran, hit)
+    }
+
+    fn step_inner(&mut self, n: u32, stop: Option<(usize, u32)>) -> (u32, bool) {
+        let jit = self.cpu.jit_on;
+        self.cpu.jit_on = false;
+        if let Some(c1) = self.cpu1.as_mut() {
+            c1.jit_on = false;
+        }
+        let mut ran = 0u32;
+        let mut hit = false;
+        while ran < n && !self.halted {
+            self.run_unpaced(1);
+            ran += 1; // (one asked for, run or not: a reset or a lock wait may run none, and a step must still end)
+            if let Some((core, addr)) = stop {
+                if self.cpu_view(core).is_some_and(|v| v.pc == addr) {
+                    hit = true;
+                    break;
+                }
+            }
+        }
+        self.cpu.jit_on = jit;
+        if let Some(c1) = self.cpu1.as_mut() {
+            c1.jit_on = jit;
+        }
+        self.audio.extend(self.soc.periph.audio.drain(..));
+        let cap = 2 * devices::SAMPLE_RATE as usize;
+        if self.audio.len() > cap {
+            let cut = self.audio.len() - cap;
+            self.audio.drain(..cut);
+        }
+        (ran, hit)
+    }
+
+    /// Sets the breakpoint (core 0 or 1, an address) or clears it (`None`). While it is set `render` runs an instruction at a time (tens of times slower)
+    /// and stops making sound once that core's pc reaches it; `break_hit` says so. Setting or clearing it forgets an earlier hit. Kept across a reset.
+    pub fn set_break(&mut self, at: Option<(usize, u32)>) {
+        self.brk = at.filter(|&(core, _)| core < 2);
+        self.brk_hit = false;
+    }
+    /// The breakpoint, if one is set.
+    pub fn break_at(&self) -> Option<(usize, u32)> {
+        self.brk
+    }
+    /// Whether the breakpoint was reached: the machine then stays stopped there (`render` makes no sound) until the breakpoint is cleared, set again,
+    /// or left with `resume_from_break`.
+    pub fn break_hit(&self) -> bool {
+        self.brk_hit
+    }
+    /// Lets a stopped machine go on from its breakpoint: the next `render` runs again (and stops when the pc comes back to it).
+    pub fn resume_from_break(&mut self) {
+        if self.brk_hit {
+            self.brk_hit = false;
+            // one instruction off the breakpoint first, so the same address does not stop it at once
+            let (ran, _) = self.step_inner(1, None);
+            self.instructions += u64::from(ran);
+        }
+    }
+
+    /// Writes one byte of RAM at `offset` (what a debugger's memory edit does: the JIT forgets code compiled from that page). Only RAM: the
+    /// execute-in-place image and the flash are not written from here. False past the end.
+    pub fn poke_ram(&mut self, offset: usize, value: u8) -> bool {
+        if offset >= RAM_SIZE.min(self.soc.ram.len()) {
+            return false;
+        }
+        self.soc.ram.write8(offset as u32, value);
+        true
     }
 
     /// Main-loop pacing, 0 (off, exact) to 3 (the most): the firmware's main loop is slowed to leave the host time, and nothing else is.

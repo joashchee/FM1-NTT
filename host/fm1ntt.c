@@ -43,6 +43,8 @@
 
 #include "fm1ntt.h"
 #include "pix.h"
+enum { SCOPE_RING = 8192, SCOPE_WINS = 3 };
+static const unsigned SCOPE_WIN_FRAMES[SCOPE_WINS] = {1024, 4096, 8192};   /* 23, 93 and 186 ms at 44.1 kHz */
 #include "threads.h"
 #include "toast.h"
 #include "midi_in.h"
@@ -121,6 +123,11 @@ typedef struct {
     char file[PX_NAME];                 /* the loaded firmware's name */
     /* cpu, memory, midi, tools */
     int cpu_sel, mem_region, midi_chan, midi_note, midi_vel, midi_held, tool_sel, slot;
+    int cpu_line;                       /* CPU: the picked line of the listing (a breakpoint goes there) */
+    uint32_t code_addr[PX_CODE_LINES]; int code_n;   /* the listing's addresses as last read */
+    int brk_armed;                      /* a breakpoint was set here (brk_poll reads the machine only then) */
+    int brk_stopped;                    /* the machine stopped at its breakpoint and the app paused for it; resuming goes on from it */
+    int mem_edit, mem_cur;              /* MEMORY: editing RAM, and the byte picked (from the top of the view) */
     int remember, fl_dirty;               /* TOOLS > REMEMBER SETTINGS: the firmware's flash is kept per firmware between runs */
     uint32_t fl_rev, fl_t;
     char fl_sha[65];                      /* the loaded package's SHA-256, the name of its remembered flash */
@@ -141,6 +148,9 @@ typedef struct {
     int short_run;                      /* buffers in a row the emulation thread could not fill (the callback's own count; it mutes the firmware without waiting for the main loop) */
     volatile int fw_mute;               /* the firmware's sound is muted: the emulation is too slow to fill the audio buffers, and a late callback rattles (speed_tick sets it) */
     int16_t scope[PX_SCOPE];
+    int16_t scope_ring[SCOPE_RING];     /* the last SCOPE_RING frames of the mix, mono, for the wider scope windows (the callback writes, the UI reads: a torn read is a glitch in a picture) */
+    volatile unsigned scope_w;
+    int scope_win;                      /* SOUND's scope window: 0 the end of the last buffer (5 to 11 ms), then SCOPE_WIN_FRAMES */
     /* recorder */
     volatile int rec_on;
     int16_t *rec_ring;                  /* REC_RING_FRAMES stereo frames */
@@ -1039,6 +1049,7 @@ static void audio_step(App *a, int16_t *out, size_t frames) {
     /* the scope: the last 240 samples (every second one when there are enough) of the mix */
     size_t step = frames >= 2 * PX_SCOPE ? 2 : 1, n = frames >= 2 * PX_SCOPE ? PX_SCOPE : (frames < PX_SCOPE ? frames : PX_SCOPE);
     for (size_t i = 0; i < n; i++) { size_t f = frames - (n - i) * step; a->scope[i] = (int16_t)((out[2 * f] + out[2 * f + 1]) / 2); }
+    { unsigned w = a->scope_w; for (size_t i = 0; i < frames; i++) a->scope_ring[(w + i) % SCOPE_RING] = (int16_t)((out[2 * i] + out[2 * i + 1]) / 2); a->scope_w = (w + (unsigned)frames) % SCOPE_RING; }
     if (a->rec_on && a->rec_ring) {
         unsigned long long w = (unsigned long long)(unsigned)SDL_AtomicGet(&a->rec_w);
         const unsigned long long cap = (unsigned long long)REC_RING_FRAMES * 2;
@@ -1368,6 +1379,37 @@ static void mem_move(App *a, long by) {
     o = o < 0 ? 0 : o > lim ? lim : o;
     a->mem_off = (uint32_t)(o & ~7L);
 }
+/* MEMORY: editing RAM a byte at a time (A starts and ends it; only RAM: the image is the firmware and the flash is written by the firmware) */
+static void mem_edit_start(App *a) {
+    if (!fm1ntt_loaded(a->m)) { say(a, 2, "No firmware: nothing to edit", NULL); return; }
+    if (a->mem_region != FM1_REGION_RAM) { say(a, 2, "Only RAM can be edited (left and right pick the region)", NULL); return; }
+    a->mem_edit = 1; a->mem_cur = 0;
+    say(a, 0, "Editing RAM: Y adds 1, X takes 1 (R1: 16), A or B ends", NULL);
+}
+static void mem_edit_press(App *a, int act) {
+    int per = a->mode == MODE_ZOOMED ? 4 : 8, view = (int)mem_page(a);
+    if (act == A_OK || act == A_BACK) { a->mem_edit = 0; say(a, 0, "Editing ended", NULL); return; }
+    if (act == A_LEFT || act == A_RIGHT || act == A_UP || act == A_DOWN) {
+        int d = act == A_LEFT ? -1 : act == A_RIGHT ? 1 : act == A_UP ? -per : per, c = a->mem_cur + d;
+        if (c < 0) { mem_move(a, -8); c = a->mem_off == 0 && c < 0 ? 0 : c + 8; }
+        else if (c >= view) { uint32_t before = a->mem_off; mem_move(a, 8); c = a->mem_off != before ? c - 8 : view - 1; }
+        a->mem_cur = c < 0 ? 0 : c >= view ? view - 1 : c;
+        return;
+    }
+    int by = act == A_Y ? 1 : act == A_X ? -1 : act == A_PGUP ? 16 : act == A_PGDN ? -16 : 0;
+    if (!by) return;
+    size_t at = (size_t)a->mem_off + (size_t)a->mem_cur;
+    uint8_t v = 0;
+    lock(a);
+    int ok = fm1ntt_read_mem(a->m, FM1_REGION_RAM, at, &v, 1) == 1;
+    if (ok) { v = (uint8_t)(v + by); ok = fm1ntt_poke_ram(a->m, at, v); }
+    unlock(a);
+    uint32_t base = 0; size_t size = 0; fm1ntt_region(a->m, FM1_REGION_RAM, &base, &size);
+    char m[80];
+    if (ok) snprintf(m, sizeof m, "Wrote %02X at %08X", v, (unsigned)(base + at)); else snprintf(m, sizeof m, "Past the end of RAM");
+    say(a, ok ? 1 : 2, "%s", m);
+}
+
 
 static void request_quit(App *a) {
     if (a->rec) { a->confirm = CF_QUIT; return; }
@@ -1404,6 +1446,66 @@ static void tools_run(App *a) {
 }
 
 /* One button press as an action, on the panels that are not the FM-1's own controls. */
+
+/* ---- CPU: a step, a breakpoint (the core runs an instruction at a time while one is set) ------------------------------------------------------------------- */
+static void cpu_step(App *a, uint32_t n) {
+    if (!fm1ntt_loaded(a->m)) { say(a, 2, "No firmware to step", NULL); return; }
+    if (fm1ntt_halted(a->m)) { say(a, 2, "The machine has halted: reset it from TOOLS", NULL); return; }
+    a->paused = 1;
+    lock(a);
+    int hit = 0, core = -1; uint32_t addr = 0;
+    if (!fm1ntt_break_get(a->m, &core, &addr)) core = -1;
+    uint32_t ran = fm1ntt_step(a->m, n, core, addr, &hit);
+    Fm1Cpu c; int ok = fm1ntt_cpu(a->m, a->cpu_sel, &c);
+    unlock(a);
+    a->cpu_line = 0; a->brk_stopped = 0;
+    char m[96];
+    if (hit) snprintf(m, sizeof m, "Stepped %u: at the breakpoint %08X", (unsigned)ran, (unsigned)addr);
+    else if (ok) snprintf(m, sizeof m, "Stepped %u (paused): core %d at %08X", (unsigned)ran, a->cpu_sel, (unsigned)c.pc);
+    else snprintf(m, sizeof m, "Stepped %u (paused)", (unsigned)ran);
+    say(a, hit ? 1 : 0, "%s", m);
+}
+static void cpu_break_here(App *a) {
+    if (!fm1ntt_loaded(a->m) || a->cpu_line >= a->code_n) { say(a, 2, "No line to break at: pick one in the code", NULL); return; }
+    uint32_t at = a->code_addr[a->cpu_line];
+    int core = -1; uint32_t was = 0;
+    lock(a);
+    int had = fm1ntt_break_get(a->m, &core, &was);
+    if (had && core == a->cpu_sel && was == at) { fm1ntt_break_set(a->m, -1, 0); unlock(a); a->brk_stopped = 0; a->brk_armed = 0; say(a, 0, "Breakpoint cleared", NULL); return; }
+    fm1ntt_break_set(a->m, a->cpu_sel, at);
+    unlock(a);
+    a->brk_stopped = 0;
+    char m[96];
+    snprintf(m, sizeof m, "Breakpoint at %08X on core %d: it runs slowly until it gets there", (unsigned)at, a->cpu_sel);
+    say(a, 1, "%s", m);
+    a->brk_armed = 1;
+}
+static void cpu_break_clear(App *a) {
+    lock(a);
+    int had = fm1ntt_break_get(a->m, NULL, NULL);
+    fm1ntt_break_set(a->m, -1, 0);
+    unlock(a);
+    a->brk_stopped = 0; a->brk_armed = 0;
+    say(a, 0, had ? "Breakpoint cleared: full speed again" : "No breakpoint is set", NULL);
+}
+/* Each turn of the loop: the machine reached its breakpoint, so the app pauses and says so; resumed (Start, the menu, TOOLS), the machine goes on from it. */
+static int brk_poll(App *a) {
+    if (!a->brk_armed) return 0;                                         /* nothing is read unless a breakpoint was set */
+    if (!a->m || !fm1ntt_loaded(a->m)) { a->brk_stopped = 0; a->brk_armed = 0; return 0; }
+    lock(a);
+    int hit = fm1ntt_break_hit(a->m), core = 0; uint32_t at = 0;
+    if (!fm1ntt_break_get(a->m, &core, &at)) { unlock(a); a->brk_stopped = 0; a->brk_armed = 0; return 0; }   /* another firmware since: it has none */
+    if (hit && a->brk_stopped && !a->paused) { fm1ntt_break_resume(a->m); hit = 0; a->brk_stopped = 0; }
+    unlock(a);
+    if (hit && !a->brk_stopped) {
+        a->brk_stopped = 1; a->paused = 1; a->cpu_sel = core; a->cpu_line = 0;
+        char m[96]; snprintf(m, sizeof m, "Stopped at the breakpoint %08X on core %d (Start goes on)", (unsigned)at, core);
+        say(a, 1, "%s", m);
+        return 1;
+    }
+    return 0;
+}
+
 static void act(App *a, int act) {
     if (a->confirm) {                       /* a question: A yes, B no, nothing else */
         int k = a->confirm;
@@ -1445,9 +1547,17 @@ static void act(App *a, int act) {
         }
         break;
     case PANEL_CPU:
-        if (act == A_UP || act == A_DOWN || act == A_LEFT || act == A_RIGHT) a->cpu_sel ^= 1;
+        if (act == A_LEFT || act == A_RIGHT) { a->cpu_sel ^= 1; a->cpu_line = 0; }
+        else if (act == A_UP) { if (a->cpu_line > 0) a->cpu_line--; }
+        else if (act == A_DOWN) { if (a->cpu_line < PX_CODE_LINES - 1) a->cpu_line++; }
+        else if (act == A_OK) cpu_step(a, 1);
+        else if (act == A_X) cpu_step(a, 100);
+        else if (act == A_Y) cpu_break_here(a);
+        else if (act == A_BACK) cpu_break_clear(a);
         break;
     case PANEL_MEMORY:
+        if (a->mem_edit) { mem_edit_press(a, act); break; }
+        if (act == A_OK) { mem_edit_start(a); break; }
         if (act == A_UP) mem_move(a, -8);
         else if (act == A_DOWN) mem_move(a, 8);
         else if (act == A_PGUP) mem_move(a, -(long)mem_page(a));
@@ -1471,6 +1581,12 @@ static void act(App *a, int act) {
         break;
     case PANEL_SOUND:
         if (a->ed_on) { ed_press(a, act); break; }
+        if (act == A_HOME || act == A_END) {                     /* R1 + left and right: the scope's window, narrower or wider */
+            a->scope_win = (a->scope_win + (act == A_END ? 1 : SCOPE_WINS)) % (SCOPE_WINS + 1);
+            static const char *const wn[SCOPE_WINS + 1] = {"Scope: the end of each buffer (5 to 11 ms)", "Scope: 23 ms", "Scope: 93 ms", "Scope: 186 ms"};
+            say(a, 0, wn[a->scope_win], NULL);
+            break;
+        }
         if (act == A_BACK && a->inst) { a->ed_on = 1; a->ed_group = 0; a->ed_sel = 0; break; }
         if (act == A_START) pv_toggle(a);
         else if (act == A_SELECT) pv_solo_toggle(a);
@@ -1532,8 +1648,8 @@ static const char *const SLOT_LABEL[PANEL_COUNT][NSLOT] = {
     /*        UP             LEFT            DOWN            RIGHT          Y                  B                 A                X                  SELECT           START */
     /*MACHINE*/ {"NOTE 1 (C)", "NOTE 2 (D)", "NOTE 3 (E)", "NOTE 4 (F)", "NOTE 5 (G)", "NOTE 6 (A)", "NOTE 7 (B)", "NOTE 8 (C)", "OCTAVE -", "OCTAVE +"},
     /*FILES*/   {"PREVIOUS FILE", "", "NEXT FILE", "LOAD ITS PORT (ON A PAGE)", "MAKE A DEMO, COMPARE, DELETE", "BACK FROM A PAGE", "OPEN, LOAD, PLAY", "RESCAN, PLAY DEMO", "", "PAUSE"},
-    /*CPU*/     {"OTHER CORE", "OTHER CORE", "OTHER CORE", "OTHER CORE", "", "", "", "", "", "PAUSE"},
-    /*MEMORY*/  {"ONE ROW UP", "PREVIOUS REGION", "ONE ROW DOWN", "NEXT REGION", "64 KIB FORTH", "", "", "64 KIB BACK", "", "PAUSE"},
+    /*CPU*/     {"LINE UP", "OTHER CORE", "LINE DOWN", "OTHER CORE", "BREAK AT THE LINE", "CLEAR THE BREAK", "STEP ONE", "STEP 100", "", "PAUSE"},
+    /*MEMORY*/  {"ONE ROW UP", "PREVIOUS REGION", "ONE ROW DOWN", "NEXT REGION", "64 KIB FORTH / BYTE +1", "END EDITING", "EDIT RAM", "64 KIB BACK / BYTE -1", "", "PAUSE"},
     /*CONSOLE*/ {"", "", "", "", "", "", "", "", "", "PAUSE"},
     /*MIDI*/    {"OCTAVE UP", "NOTE -", "OCTAVE DOWN", "NOTE +", "VELOCITY +", "ALL NOTES OFF", "NOTE ON (HOLD)", "VELOCITY -", "CHANNEL -", "CHANNEL +"},
     /*SOUND*/   {"VOICE UP", "OCTAVE -", "VOICE DOWN", "OCTAVE +", "PEAKS / ROOT NOTE", "EDITOR / THIRD", "RECORD / FIFTH", "SHOT / OCTAVE NOTE", "SOLO ON OR OFF", "PREVIEW ON OR OFF"},
@@ -1677,10 +1793,11 @@ typedef struct { int panel; const char *label; int code; } CtxItem;
 static const CtxItem CTX[] = {
     {PANEL_MACHINE, "PANIC: ALL NOTES OFF", CX_PANIC}, {PANEL_MACHINE, "PAUSE / RESUME", CX_PAUSE}, {PANEL_MACHINE, "NEXT SCALE", CX_SCALE},
     {PANEL_FILES, "LOAD THE SELECTED FILE", CX_ACT | A_OK}, {PANEL_FILES, "RESCAN THE FOLDER", CX_ACT | A_X}, {PANEL_FILES, "MARK FOR COMPARE, OR DELETE", CX_ACT | A_Y},
-    {PANEL_CPU, "SWITCH CPU", CX_ACT | A_UP},
-    {PANEL_MEMORY, "NEXT REGION", CX_ACT | A_RIGHT}, {PANEL_MEMORY, "BACK TO THE TOP", CX_ACT | A_HOME}, {PANEL_MEMORY, "NEXT PAGE", CX_ACT | A_PGDN},
+    {PANEL_CPU, "SWITCH CPU", CX_ACT | A_RIGHT}, {PANEL_CPU, "STEP ONE INSTRUCTION", CX_ACT | A_OK}, {PANEL_CPU, "BREAK AT THE PICKED LINE", CX_ACT | A_Y},
+    {PANEL_CPU, "CLEAR THE BREAKPOINT", CX_ACT | A_BACK},
+    {PANEL_MEMORY, "NEXT REGION", CX_ACT | A_RIGHT}, {PANEL_MEMORY, "BACK TO THE TOP", CX_ACT | A_HOME}, {PANEL_MEMORY, "NEXT PAGE", CX_ACT | A_PGDN}, {PANEL_MEMORY, "EDIT RAM, OR END EDITING", CX_ACT | A_OK},
     {PANEL_MIDI, "PANIC: ALL NOTES OFF", CX_ACT | A_BACK}, {PANEL_MIDI, "USB MIDI IN: NEXT CHANNEL FILTER", CX_MINCH},
-    {PANEL_SOUND, "RECORD / STOP", CX_ACT | A_OK}, {PANEL_SOUND, "PREVIEW ON / OFF", CX_ACT | A_START}, {PANEL_SOUND, "SOLO ON / OFF", CX_ACT | A_SELECT}, {PANEL_SOUND, "CLEAR PEAKS", CX_ACT | A_Y},
+    {PANEL_SOUND, "RECORD / STOP", CX_ACT | A_OK}, {PANEL_SOUND, "PREVIEW ON / OFF", CX_ACT | A_START}, {PANEL_SOUND, "SOLO ON / OFF", CX_ACT | A_SELECT}, {PANEL_SOUND, "CLEAR PEAKS", CX_ACT | A_Y}, {PANEL_SOUND, "SCOPE: A WIDER WINDOW", CX_ACT | A_END},
     {PANEL_MONITOR, "SORT", CX_ACT | A_X}, {PANEL_MONITOR, "FREEZE / RESUME", CX_ACT | A_Y}, {PANEL_MONITOR, "NEXT PAGE", CX_ACT | A_PGDN},
     {PANEL_TOOLS, "RUN THE SELECTED TOOL", CX_ACT | A_OK},
 };
@@ -1906,6 +2023,24 @@ static void fill_menu(const App *a, UiState *u) {
     }
 }
 
+/* SOUND's wider scope windows: the ring's last N frames, as the lowest and highest sample in each of PX_SCOPE columns (so a 186 ms window still shows its peaks) */
+static void scope_fill(const App *a, UiState *u) {
+    int k = a->scope_win;
+    if (k <= 0 || k > SCOPE_WINS) { u->scope_env = 0; u->scope_ms10 = 0; return; }
+    unsigned n = SCOPE_WIN_FRAMES[k - 1], end = a->scope_w % SCOPE_RING;
+    u->scope_env = 1; u->scope_ms10 = (int)(n * 10000u / 44100u);
+    for (int col = 0; col < PX_SCOPE; col++) {
+        unsigned from = (unsigned)col * n / PX_SCOPE, to = (unsigned)(col + 1) * n / PX_SCOPE;
+        int lo = 32767, hi = -32768;
+        for (unsigned f = from; f < to || f == from; f++) {
+            int v = a->scope_ring[(end + SCOPE_RING - n + f) % SCOPE_RING];
+            if (v < lo) lo = v;
+            if (v > hi) hi = v;
+        }
+        u->scope_lo[col] = (int16_t)lo; u->scope_hi[col] = (int16_t)hi;
+    }
+}
+
 /* ---- the UI state, from the app and the core --------------------------------------------------------------------------- */
 static void fill_ui(App *a, UiState *u, int use_lock) {
     memset(u, 0, sizeof *u);
@@ -1945,10 +2080,15 @@ static void fill_ui(App *a, UiState *u, int use_lock) {
                 char *nl = strchr(q, '\n');
                 if (!nl) break;
                 *nl = 0;
+                a->code_addr[u->code_n] = (uint32_t)strtoul(q, NULL, 16);
                 snprintf(u->code[u->code_n++], sizeof u->code[0], "%s", q);
                 q = nl + 1;
             }
         }
+        a->code_n = u->code_n;
+        u->cpu_line = a->cpu_line < u->code_n ? a->cpu_line : u->code_n > 0 ? u->code_n - 1 : 0;
+        if (a->cpu_line > u->cpu_line) a->cpu_line = u->cpu_line;
+        u->brk_on = fm1ntt_break_get(a->m, &u->brk_core, &u->brk_addr);
         u->jit = fm1ntt_jit_on(a->m);
         u->pace = fm1ntt_pace_level(a->m);
         fm1ntt_midi_stats(a->m, &u->midi_queued, &u->midi_dropped);
@@ -1959,10 +2099,12 @@ static void fill_ui(App *a, UiState *u, int use_lock) {
             u->mem_size = (uint32_t)size;
             u->mem_off = a->mem_off;
             u->mem_n = (int)fm1ntt_read_mem(a->m, a->mem_region, a->mem_off, u->mem, a->mode == MODE_ZOOMED ? PX_MEM_BYTES / 2 : PX_MEM_BYTES);
+            u->mem_edit = a->mem_edit && a->mem_region == FM1_REGION_RAM; u->mem_cur = a->mem_cur;
         }
         if (a->panel == PANEL_CONSOLE) u->console_n = (int)fm1ntt_console(a->m, (uint8_t *)u->console, PX_CONSOLE_BYTES);
     } else u->mem_region = a->mem_region;
     memcpy(u->scope, a->scope, sizeof u->scope);
+    scope_fill(a, u);
     if (use_lock) unlock(a);
     if (u->fb_valid) memcpy(u->fb, a->fbc, sizeof u->fb);
     memcpy(u->enc_turns, a->enc_turns, sizeof u->enc_turns);
@@ -4406,7 +4548,29 @@ static int selftest(void) {
         char dis[2048]; CHECK(fm1ntt_disasm(NULL, xb, 4, dis, sizeof dis) == 0 && dis[0] == 0 && fm1ntt_disasm(a.m, xb, 4, NULL, 0) == 0);   /* null-tolerant */
         CHECK(fm1ntt_disasm(a.m, xb, 4, dis, sizeof dis) == 4 && strncmp(dis, "02000000  ", 10) == 0);
     }
-    a.cpu_sel = 0; act(&a, A_LEFT); CHECK(a.cpu_sel == 1); act(&a, A_UP); CHECK(a.cpu_sel == 0);
+    a.cpu_sel = 0; act(&a, A_LEFT); CHECK(a.cpu_sel == 1); act(&a, A_RIGHT); CHECK(a.cpu_sel == 0);
+    {   /* the debugger: a step pauses and runs one instruction; a breakpoint at a picked line stops the machine there; B clears it */
+        a.paused = 0;
+        fill_ui(&a, ui, 0);
+        uint64_t i0 = ui->cpu[0].insns;
+        act(&a, A_OK);
+        CHECK(a.paused && strstr(a.msg, "Stepped 1") != NULL);
+        fill_ui(&a, ui, 0);
+        CHECK(ui->cpu[0].insns >= i0 + 1 && ui->cpu_line == 0);
+        act(&a, A_X); CHECK(strstr(a.msg, "Stepped 100") != NULL);
+        fill_ui(&a, ui, 0);
+        if (ui->code_n >= 3) {
+            act(&a, A_DOWN); act(&a, A_DOWN); fill_ui(&a, ui, 0); CHECK(ui->cpu_line == 2);
+            uint32_t want = a.code_addr[2];
+            act(&a, A_Y); fill_ui(&a, ui, 0);
+            CHECK(ui->brk_on && ui->brk_core == 0 && ui->brk_addr == want && a.brk_armed && strstr(a.msg, "Breakpoint at") != NULL);
+            act(&a, A_Y); fill_ui(&a, ui, 0); CHECK(!ui->brk_on && !a.brk_armed);              /* again at the same line: cleared */
+            act(&a, A_Y); act(&a, A_BACK); fill_ui(&a, ui, 0); CHECK(!ui->brk_on && strstr(a.msg, "cleared") != NULL);
+            act(&a, A_BACK); CHECK(strstr(a.msg, "No breakpoint") != NULL);
+            cpu_break_clear(&a);
+        }
+        a.cpu_line = 0; a.paused = 0;
+    }
     a.panel = PANEL_MEMORY; a.mem_region = 1;
     fill_ui(&a, ui, 0);
     CHECK(ui->code_n == 0);
@@ -4418,6 +4582,29 @@ static int selftest(void) {
     uint32_t base = 0; size_t size = 0;
     fm1ntt_region(a.m, 1, &base, &size);
     CHECK(a.mem_off + 8 <= size && a.mem_off % 8 == 0);                        /* clamped at the end */
+    {   /* editing: only RAM; Y and X change the picked byte, the d-pad picks, A ends */
+        act(&a, A_OK); CHECK(!a.mem_edit && strstr(a.msg, "Only RAM") != NULL);
+        a.mem_region = 0; a.mem_off = 0x100; act(&a, A_OK); CHECK(a.mem_edit && a.mem_cur == 0);
+        uint8_t v0 = 0, v1 = 0; fm1ntt_read_mem(a.m, 0, 0x100 + 9, &v0, 1);
+        act(&a, A_RIGHT); act(&a, A_DOWN); CHECK(a.mem_cur == 9);
+        act(&a, A_Y); act(&a, A_Y); act(&a, A_X); fm1ntt_read_mem(a.m, 0, 0x100 + 9, &v1, 1); CHECK(v1 == (uint8_t)(v0 + 1) && strstr(a.msg, "Wrote") != NULL);
+        act(&a, A_PGUP); fm1ntt_read_mem(a.m, 0, 0x100 + 9, &v1, 1); CHECK(v1 == (uint8_t)(v0 + 17));
+        fill_ui(&a, ui, 0); CHECK(ui->mem_edit && ui->mem_cur == 9 && ui->mem[9] == v1);
+        act(&a, A_UP); act(&a, A_UP); CHECK(a.mem_cur == 1 && a.mem_off == 0xF8 + 0);            /* above the view: it moves up a row */
+        act(&a, A_OK); CHECK(!a.mem_edit);
+        a.mem_region = 1;
+    }
+    {   /* SOUND's scope windows: R1 + right widens (23, 93, 186 ms, then back), each column the band of its samples */
+        int ed = a.ed_on; a.ed_on = 0; a.panel = PANEL_SOUND; a.scope_win = 0;
+        for (int i = 0; i < SCOPE_RING; i++) a.scope_ring[i] = (int16_t)(i % 2 ? 1000 : -1000);
+        a.scope_ring[(SCOPE_RING - 10) % SCOPE_RING] = 30000; a.scope_w = 0;
+        fill_ui(&a, ui, 0); CHECK(!ui->scope_env);
+        act(&a, A_END); CHECK(a.scope_win == 1 && strstr(a.msg, "23 ms") != NULL);
+        fill_ui(&a, ui, 0); CHECK(ui->scope_env && ui->scope_ms10 == 232 && ui->scope_lo[0] == -1000 && ui->scope_hi[0] == 1000);
+        { int top = 0; for (int i = 0; i < PX_SCOPE; i++) if (ui->scope_hi[i] > top) top = ui->scope_hi[i]; CHECK(top == 30000); }   /* one sample's peak is not lost to the columns */
+        act(&a, A_END); act(&a, A_END); CHECK(a.scope_win == 3); act(&a, A_END); CHECK(a.scope_win == 0);
+        act(&a, A_HOME); CHECK(a.scope_win == 3); a.scope_win = 0; a.ed_on = ed; a.panel = PANEL_MEMORY;
+    }
     act(&a, A_RIGHT); CHECK(a.mem_region == 2 && a.mem_off == 0);
     act(&a, A_LEFT); act(&a, A_LEFT); CHECK(a.mem_region == 0);
     a.mode = MODE_ZOOMED; fill_ui(&a, ui, 0); CHECK(ui->mem_n == 128); a.mode = MODE_STANDARD;
@@ -5120,6 +5307,27 @@ static int selftest(void) {
         default_firmware(dflt, sizeof dflt);
         CHECK(dflt[0] && strstr(dflt, "untrue") && is_file(dflt));
         CHECK(emu_selftest(dflt) == 0);                                           /* the emulation thread, on the bundled firmware */
+        {   /* the CPU panel's breakpoint on a real firmware: the main loop reaches it, brk_poll pauses the app, resuming goes on from it */
+            size_t fl = 0; char why[128]; uint8_t *fw = read_file(dflt, &fl, why, sizeof why);
+            fm1ntt_machine *keep = a.m, *bm = fm1ntt_new();
+            CHECK(fw && bm && fm1ntt_load_package(bm, fw, fl) == 0);
+            a.m = bm; a.panel = PANEL_CPU; a.cpu_sel = 0;
+            int16_t buf[1024];
+            for (int k = 0; k < 40; k++) fm1ntt_render(bm, buf, 512, 4000000);
+            fm1ntt_step(bm, 300, -1, 0, NULL);
+            fill_ui(&a, ui, 0);
+            CHECK(ui->code_n >= 1);
+            a.cpu_line = 0; a.paused = 0; act(&a, A_Y);
+            CHECK(a.brk_armed && fm1ntt_break_get(bm, NULL, NULL));
+            int got = 0;
+            for (int k = 0; k < 400 && !got; k++) { fm1ntt_render(bm, buf, 512, 4000000); got = brk_poll(&a); }
+            CHECK(got && a.paused && a.brk_stopped && strstr(a.msg, "Stopped at the breakpoint") != NULL && !fm1ntt_halted(bm));
+            CHECK(fm1ntt_break_hit(bm));
+            a.paused = 0; brk_poll(&a); CHECK(!a.brk_stopped && !fm1ntt_break_hit(bm));        /* resumed: it goes on from there */
+            act(&a, A_BACK); CHECK(!a.brk_armed && !fm1ntt_break_get(bm, NULL, NULL));
+            a.m = keep; fm1ntt_free(bm); free(fw);
+            a.panel = PANEL_FILES; a.paused = 0;
+        }
         setenv("FM1NTT_BUNDLED", nob, 1);
         setenv("FM1NTT_PACK", nob, 1);
         scan_files(&a);
@@ -5501,6 +5709,7 @@ int main(int argc, char **argv) {
         rec_pump(&a);
         speed_tick(&a);
         if (job_poll(&a)) dirty = 1;
+        if (brk_poll(&a)) dirty = 1;
         { double nd = (double)SDL_GetTicks(); if (show_poll(&a, nd)) dirty = 1; show_queue(&a, nd); }
         {   /* MONITOR: nothing runs unless the panel shows; one sample a second while it does (monitor.h) */
             double nowm = (double)SDL_GetTicks(), before_ms = a.mon.last_ms;

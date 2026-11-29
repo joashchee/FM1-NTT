@@ -16,6 +16,7 @@
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "monitor.h"
 
@@ -237,6 +238,9 @@ typedef struct {
     PxCpu cpu[2];
     char code[PX_CODE_LINES][64];     /* the CPU panel's listing from the chosen core's pc ("ADDR  HEX  FORM"), code_n lines */
     int code_n;
+    int cpu_line;                     /* the picked line of the listing */
+    int brk_on, brk_core;             /* a breakpoint is set: on that core at brk_addr */
+    uint32_t brk_addr;
     int ncpu, cpu_sel;
     double ips, speed;                  /* instructions a second, emulated time over real time */
     int jit, pace;
@@ -245,6 +249,7 @@ typedef struct {
     uint32_t mem_base, mem_size, mem_off;
     uint8_t mem[PX_MEM_BYTES];
     int mem_n;
+    int mem_edit, mem_cur;            /* editing RAM: the picked byte, from the top of the view */
     /* console */
     char console[PX_CONSOLE_BYTES + 1];
     int console_n;
@@ -261,6 +266,8 @@ typedef struct {
     /* sound */
     int level_l, level_r, peak_l, peak_r;
     int16_t scope[PX_SCOPE];
+    int scope_env, scope_ms10;        /* a wider window: each column's lowest and highest sample instead, over scope_ms10 tenths of a ms */
+    int16_t scope_lo[PX_SCOPE], scope_hi[PX_SCOPE];
     int rec_on;
     int pv_factory;                    /* 0 the firmware's voices, 1 the built-in voices, 2 an instrument package */
     int pv_solo;                       /* the machine is stopped, only the engine plays */
@@ -392,11 +399,11 @@ static inline void px_carousel(uint32_t *c, int mode, int cur) {
 static const char *const PX_HINTS[PANEL_COUNT][9] = {
     {"PAD ON MACHINE", "D-PAD A B X Y  NOTES", "SELECT START  OCT- OCT+", "STICKS KNOBS  R1+PAD OCT KEY", "L1  OP1-6 PIT GLO MONO POLY", "L1 STICKS MASTER PRESETS...", "L2  FX HOME SAVE ENV ARP SEQ", "R2  GLO EDIT PLAY REC", "L1+R1 MENU  L2+R2 CONTEXT"},
     {"THE FIRMWARE FOLDER", "UP DOWN  PICK", "R1 UP DOWN  PAGE", "R1 LEFT RIGHT  FIRST LAST", "A  OPEN ITS PAGE", "X  RESCAN THE FOLDER", "ON A PAGE: A  LOAD IT", "X  PLAY ITS DEMO  Y  MAKE IT", "RIGHT  LOAD ITS PORT  B  BACK"},
-    {"BOTH CORES", "UP DOWN  CORE 0 1", "LEFT RIGHT  CORE 0 1", "", "", "", "", "", ""},
-    {"RAM, XIP IMAGE, FLASH", "UP DOWN  ONE ROW", "R1 UP DOWN  PAGE", "R1 LEFT RIGHT  START END", "LEFT RIGHT  RAM XIP FLASH", "X Y  64 KIB BACK FORTH", "", "", ""},
+    {"BOTH CORES, STEP, BREAK", "LEFT RIGHT  CORE 0 1", "UP DOWN  PICK A LINE", "A  STEP ONE (PAUSES)", "X  STEP 100", "Y  BREAK AT THE LINE", "B  CLEAR THE BREAK", "START  RUN TO THE BREAK", ""},
+    {"RAM, XIP IMAGE, FLASH", "UP DOWN  ONE ROW", "R1 UP DOWN  PAGE", "R1 LEFT RIGHT  START END", "LEFT RIGHT  RAM XIP FLASH", "X Y  64 KIB BACK FORTH", "A  EDIT RAM: D-PAD PICKS", "Y X  BYTE +1 -1  R1 +-16", "A B  END EDITING"},
     {"THE DEBUG BOX", "WHAT THE FIRMWARE", "WRITES TO IT", "", "", "", "", "", ""},
     {"SEND TO THE MIDI JACK", "A  NOTE ON, THEN OFF", "LEFT RIGHT  NOTE", "UP DOWN  OCTAVE", "X Y  VELOCITY", "SELECT START  CHANNEL", "B  ALL NOTES OFF", "", ""},
-    {"SCOPE, RECORDER, PREVIEW", "A  RECORD WAV", "X  SAVE SCREENSHOT", "Y  CLEAR PEAKS", "START  PREVIEW ON OR OFF", "SELECT  SOLO ON OR OFF", "UP DOWN VOICE  LEFT RIGHT OCT", "Y B A X  PLAY (PREVIEW)", "B  EDITOR (PREVIEW OFF)"},
+    {"SCOPE, RECORDER, PREVIEW", "A  RECORD WAV", "X  SAVE SCREENSHOT", "Y  CLEAR PEAKS", "START  PREVIEW ON OR OFF", "SELECT  SOLO ON OR OFF", "UP DOWN VOICE  LEFT RIGHT OCT", "Y B A X  PLAY (PREVIEW)", "B EDITOR  R1 LEFT RIGHT SCOPE"},
     {"THIS DEVICE, NOT THE FM-1", "R1 UP DOWN  PAGE", "X  SORT CPU MEM PID", "Y  FREEZE OR RESUME", "A BAR NEVER LIES: THE", "NUMBER AND ! * SAY IT TOO", "TOOLS: DATA RAIN", "", ""},
     {"RESET, SLOTS, JIT, PANIC", "UP DOWN  PICK", "LEFT RIGHT  SLOT", "A  RUN", "B  NO TO A QUESTION", "", "", "", ""},
 };
@@ -578,12 +585,20 @@ static inline void px_panel_cpu(uint32_t *c, PxRect r, const UiState *u, int nar
     int rows = (bottom - cy - 16) / 11;
     if (rows > PX_CODE_LINES) rows = PX_CODE_LINES;
     if (rows >= 2) {
-        px_box(c, (PxRect){r.x + 4, cy, r.w - 8, rows * 11 + 14}, "CODE AT PC");
+        char title[48];
+        if (u->brk_on) snprintf(title, sizeof title, narrow ? "BREAK %d:%08X" : "CODE AT PC   BREAK CORE %d %08X", u->brk_core, (unsigned)u->brk_addr);
+        else snprintf(title, sizeof title, "CODE AT PC");
+        px_box(c, (PxRect){r.x + 4, cy, r.w - 8, rows * 11 + 14}, title);
         if (!u->code_n) px_text(c, x, cy + 12, u->ncpu ? "NOT IN RAM OR THE IMAGE" : "NO FIRMWARE", C_DIM, 1, w);
         for (int i = 0; i < u->code_n && i < rows; i++) {
             const char *t = u->code[i];
+            int ly = cy + 12 + i * 11;
+            uint32_t la = (uint32_t)strtoul(t, NULL, 16);
             if (narrow && strlen(t) > 25) t += 25;          /* narrow: the form only (the address is the pc above) */
-            px_text(c, x, cy + 12 + i * 11, t, i == 0 ? C_HEAD : C_TEXT, 1, w);
+            /* a gutter: > the picked line (A Y act on it), * the breakpoint's line */
+            if (i == u->cpu_line) px_text(c, x, ly, ">", C_HEAD, 1, 0);
+            if (u->brk_on && u->brk_core == u->cpu_sel && la == u->brk_addr) px_text(c, x + 6, ly, "*", C_WARN, 1, 0);
+            px_text(c, x + 14, ly, t, i == 0 ? C_HEAD : C_TEXT, 1, w - 14);
         }
     }
 }
@@ -591,7 +606,7 @@ static inline void px_panel_cpu(uint32_t *c, PxRect r, const UiState *u, int nar
 static inline void px_panel_memory(uint32_t *c, PxRect r, const UiState *u, int narrow) {
     char line[96];
     int x = r.x + 10, w = r.w - 20, per = narrow ? 4 : 8, rows = (narrow ? PX_MEM_BYTES / 2 : PX_MEM_BYTES) / per;
-    px_box(c, (PxRect){r.x + 4, r.y + 8, r.w - 8, narrow ? 52 : 40}, PX_REGION_NAMES[u->mem_region % 3]);
+    px_box(c, (PxRect){r.x + 4, r.y + 8, r.w - 8, narrow ? 52 : 40}, u->mem_edit ? (narrow ? "RAM: EDITING" : "RAM: EDITING (Y +1  X -1  A ENDS)") : PX_REGION_NAMES[u->mem_region % 3]);
     if (narrow) {
         snprintf(line, sizeof line, "CHIP %08X", (unsigned)u->mem_base); px_text(c, x, r.y + 20, line, C_TEXT, 1, w);
         snprintf(line, sizeof line, "OFFSET %06X", (unsigned)u->mem_off); px_text(c, x, r.y + 32, line, C_TEXT, 1, w);
@@ -613,6 +628,13 @@ static inline void px_panel_memory(uint32_t *c, PxRect r, const UiState *u, int 
         for (int i = 0; i < per; i++) { int b = o + i < u->mem_n ? u->mem[o + i] : ' '; *p++ = b >= 32 && b < 127 ? (char)b : '.'; }
         *p = 0;
         px_text(c, x, r.y + top + 7 + row * 11, line, u->mem_n ? C_TEXT : C_DIM, 1, w);
+        if (u->mem_edit && u->mem_cur >= o && u->mem_cur < o + per && u->mem_cur < u->mem_n) {     /* the picked byte, in its own colour and underlined */
+            int i = u->mem_cur - o, cx = x + ((narrow ? 7 : 9) + i * 3) * PX_CELL_W, cy = r.y + top + 7 + row * 11;
+            char hx[3]; snprintf(hx, sizeof hx, "%02X", u->mem[u->mem_cur]);
+            px_rect(c, (PxRect){cx - 1, cy - 1, 2 * PX_CELL_W + 1, 9}, C_BG);
+            px_text(c, cx, cy, hx, C_WARN, 1, 0);
+            px_rect(c, (PxRect){cx, cy + 8, 2 * PX_CELL_W - 1, 1}, C_WARN);
+        }
     }
     if (!u->mem_n) px_text(c, x, r.y + top + 7, "NOTHING TO SHOW", C_WARN, 1, w);
 }
@@ -731,12 +753,18 @@ static inline void px_panel_sound(uint32_t *c, PxRect r, const UiState *u, int n
     if (u->ed_on) { px_panel_inst_edit(c, r, u, narrow); return; }
     char line[96];
     int x = r.x + 10, w = r.w - 20;
-    px_box(c, (PxRect){r.x + 4, r.y + 8, r.w - 8, 104}, "SCOPE");
+    char st[32];
+    if (u->scope_env) snprintf(st, sizeof st, "SCOPE %d MS", (u->scope_ms10 + 5) / 10); else snprintf(st, sizeof st, "SCOPE");
+    px_box(c, (PxRect){r.x + 4, r.y + 8, r.w - 8, 104}, st);
     PxRect sc = {x, r.y + 18, w, 88};
     px_rect(c, sc, C_BG);
     px_rect(c, (PxRect){sc.x, sc.y + sc.h / 2, sc.w, 1}, C_FRAME);
     int prev = sc.h / 2;
-    for (int i = 0; i < sc.w; i++) {
+    for (int i = 0; u->scope_env && i < sc.w; i++) {            /* a wider window: a band from each column's lowest to highest sample */
+        int k = i * PX_SCOPE / sc.w, yh = sc.h / 2 - u->scope_hi[k] * (sc.h / 2 - 1) / 32768, yl = sc.h / 2 - u->scope_lo[k] * (sc.h / 2 - 1) / 32768;
+        px_rect(c, (PxRect){sc.x + i, sc.y + yh, 1, yl - yh + 1}, C_OK);
+    }
+    for (int i = 0; !u->scope_env && i < sc.w; i++) {
         int v = u->scope[i * PX_SCOPE / sc.w], y = sc.h / 2 - v * (sc.h / 2 - 1) / 32768;
         int lo = y < prev ? y : prev, hi = y < prev ? prev : y;
         px_rect(c, (PxRect){sc.x + i, sc.y + lo, 1, hi - lo + 1}, C_OK);

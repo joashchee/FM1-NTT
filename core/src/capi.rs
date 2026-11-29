@@ -208,6 +208,78 @@ pub unsafe extern "C" fn fm1ntt_disasm(h: *mut Handle, addr: u32, n: c_int, out:
     k
 }
 
+/// Runs up to `n` instructions (at most 1,000,000) one at a time, core 1 alongside as always, stopping early when core `stop_core`'s pc reaches `stop_addr`
+/// (`stop_core` below 0: no stop). Returns the instructions run, and writes 1 to `hit` (if not null) when it stopped there. A debugger's step.
+///
+/// # Safety
+/// `h` is live or null; `hit` is null or valid.
+#[no_mangle]
+pub unsafe extern "C" fn fm1ntt_step(h: *mut Handle, n: u32, stop_core: c_int, stop_addr: u32, hit: *mut c_int) -> u32 {
+    let stop = usize::try_from(stop_core).ok().map(|c| (c, stop_addr));
+    let (ran, at) = with(h, (0, false), |m| m.step(n, stop));
+    if let Some(hit) = hit.as_mut() {
+        *hit = c_int::from(at);
+    }
+    ran
+}
+
+/// Sets the breakpoint (core 0 or 1 at `addr`) or clears it (`core` below 0, or not a core). While it is set the machine runs an instruction at a time and
+/// stops when that core's pc reaches it (`fm1ntt_break_hit`). Kept across a reset.
+///
+/// # Safety
+/// `h` is live or null.
+#[no_mangle]
+pub unsafe extern "C" fn fm1ntt_break_set(h: *mut Handle, core: c_int, addr: u32) {
+    with(h, (), |m| m.set_break(usize::try_from(core).ok().map(|c| (c, addr))));
+}
+
+/// 1 and the breakpoint's core and address when one is set, else 0.
+///
+/// # Safety
+/// `h` is live or null; `core` and `addr` are null or valid.
+#[no_mangle]
+pub unsafe extern "C" fn fm1ntt_break_get(h: *mut Handle, core: *mut c_int, addr: *mut u32) -> c_int {
+    match with(h, None, |m| m.break_at()) {
+        Some((c, a)) => {
+            if let Some(core) = core.as_mut() {
+                *core = c as c_int;
+            }
+            if let Some(addr) = addr.as_mut() {
+                *addr = a;
+            }
+            1
+        }
+        None => 0,
+    }
+}
+
+/// 1 when the breakpoint was reached: the machine stays there, making no sound, until it is cleared, set again or `fm1ntt_break_resume` is called.
+///
+/// # Safety
+/// `h` is live or null.
+#[no_mangle]
+pub unsafe extern "C" fn fm1ntt_break_hit(h: *mut Handle) -> c_int {
+    with(h, 0, |m| c_int::from(m.break_hit()))
+}
+
+/// Goes on from a breakpoint that was reached (one instruction off it first).
+///
+/// # Safety
+/// `h` is live or null.
+#[no_mangle]
+pub unsafe extern "C" fn fm1ntt_break_resume(h: *mut Handle) {
+    with(h, (), |m| m.resume_from_break());
+}
+
+/// Writes one byte of RAM at `offset` (only RAM). 1 when written, 0 past its end or with no machine.
+///
+/// # Safety
+/// `h` is live or null.
+#[no_mangle]
+pub unsafe extern "C" fn fm1ntt_poke_ram(h: *mut Handle, offset: usize, value: u8) -> c_int {
+    with(h, 0, |m| c_int::from(m.poke_ram(offset, value)))
+}
+
 /// The vendored core's loop skip, on by default: a benchmark of dispatch speed turns it off (`Machine::set_loop_skip`). Kept across a reset.
 ///
 /// # Safety
@@ -637,6 +709,21 @@ mod tests {
             assert_eq!(fm1ntt_cpu(h, 0, &mut cpu), 1);
             assert_eq!(fm1ntt_cpu(h, 1, &mut cpu), 0);
             assert_eq!(fm1ntt_cpu(h, -1, &mut cpu), 0);
+            let mut hit = 7;
+            assert!(fm1ntt_step(h, 3, -1, 0, &mut hit) <= 3); // (this image of zeros halts at once)
+            assert_eq!(hit, 0);
+            assert_eq!(fm1ntt_step(h, 0, 0, 0, std::ptr::null_mut()), 0);
+            fm1ntt_break_set(h, 0, 0xdead_beef);
+            assert_eq!(fm1ntt_break_hit(h), 0);
+            let (mut bc, mut ba) = (9, 0u32);
+            assert_eq!(fm1ntt_break_get(h, &mut bc, &mut ba), 1);
+            assert_eq!((bc, ba), (0, 0xdead_beef));
+            assert_eq!(fm1ntt_break_get(h, std::ptr::null_mut(), std::ptr::null_mut()), 1);
+            fm1ntt_break_resume(h);
+            fm1ntt_break_set(h, -1, 0);
+            assert_eq!(fm1ntt_break_get(h, &mut bc, &mut ba), 0);
+            assert_eq!(fm1ntt_poke_ram(h, 0, 1), 1);
+            assert_eq!(fm1ntt_poke_ram(h, usize::MAX, 1), 0);
             let (mut base, mut size) = (0u32, 0usize);
             assert_eq!(fm1ntt_region(h, 0, &mut base, &mut size), 1);
             assert_eq!(base, 0x01c0_0000);
@@ -660,6 +747,13 @@ mod tests {
             assert_eq!(fm1ntt_pace_level(h), 0);
             fm1ntt_pace(std::ptr::null_mut(), 2);
             assert_eq!(fm1ntt_pace_level(std::ptr::null_mut()), 0);
+            let null = std::ptr::null_mut();
+            assert_eq!(fm1ntt_step(null, 5, 0, 0, std::ptr::null_mut()), 0);
+            fm1ntt_break_set(null, 0, 0);
+            fm1ntt_break_resume(null);
+            assert_eq!(fm1ntt_break_hit(null), 0);
+            assert_eq!(fm1ntt_break_get(null, std::ptr::null_mut(), std::ptr::null_mut()), 0);
+            assert_eq!(fm1ntt_poke_ram(null, 0, 0), 0);
             // the flash chip: the stock Puya by default, the newer UC25HQ80 by name, an unknown or null name changes nothing, a reset keeps it
             assert_eq!((fm1ntt_flash_part_known(c"puya".as_ptr()), fm1ntt_flash_part_known(c"x".as_ptr()), fm1ntt_flash_part_known(std::ptr::null())), (1, 0, 0));
             assert_eq!(fm1ntt_flash_jedec(h), 0x85_60_14);
