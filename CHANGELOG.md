@@ -4,6 +4,7 @@ Add a bullet whenever a change lands. Newest first.
 
 ## Unreleased
 
+- 2026-11-29 (host): **Rec demo logs its power** (`rec-demo.txt`, a `power` section: the tour window and the mux window, CPU, wake-ups, threads, memory and draw; no goals until a unit run). Self-tested; not run on a unit.
 - 2026-11-29 (host): **the Device report declares two runs** (`# RUNS: 2`: the usual one, then one with the FM-1 or a USB MIDI keyboard on the OTG port; `R3I6NOS_REPORT_SETUP=k/2` writes `r36s-report-run<k>.txt` and copies it as the latest) and has a **usb section** (the raw MIDI devices by card name, the USB products; run 2 fails with no MIDI device). Self-tested; not run on a unit.
 - 2026-11-29 (core, host): **the CPU panel lists the code at the pc** (address, bytes and each instruction's form from the vendored `fm1-isa` table; `Machine::disasm`, `fm1ntt_disasm`). Operand values are not shown: the table does not print them. The core names `fm1-isa` (already vendored) as a direct dependency.
 - 2026-11-29 (host): **USB MIDI in: a channel filter and the device's name.** The MIDI panel's context menu steps the filter through every channel and 1 to 16 (system messages always pass; dropped ones are counted); the MIDI panel and MONITOR show the first device's name (the card's id on Linux, the CoreMIDI name on macOS). Self-tested; not tried with a real keyboard.

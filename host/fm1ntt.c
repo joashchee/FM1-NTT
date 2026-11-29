@@ -4951,6 +4951,7 @@ static int selftest(void) {
             for (int i = 0; i < NHERO; i++) { char k[48]; snprintf(k, sizeof k, "INFO %s: t=", HEROES[i].id); CHECK(strstr(txt, k) != NULL); }   /* every hero feature is named by a step */
             CHECK(strstr(txt, "PASS frames:") != NULL && strstr(txt, "PASS length:") != NULL);
             CHECK(strstr(txt, "\nFAIL ") == NULL);          /* no ffmpeg in a test run is the one allowed FAIL */
+            CHECK(strstr(txt, "== power ==") && strstr(txt, "INFO tour window: ") && (strstr(txt, "INFO tour cpu: ") || strstr(txt, "SKIP tour cpu: ")));   /* the tour's power window, no goal yet */
             CHECK(ln >= 4 && !strcmp(txt + ln - 4, "end\n"));
             free(txt);
         }

@@ -49,6 +49,8 @@ typedef struct Rec {
     void *ud;
     const char *firmware;
     int firmware_raw;
+    R3Power pw;                         /* the power window of the phase running (r3i6nos rule 14): the tour, then the mux */
+    int pw_on;
 } Rec;
 
 /* ---- the lock and the status files (r3i6nos's /run/loveos/demo) ------------------------------------------------------------- */
@@ -187,6 +189,7 @@ static void rec_frame(Rec *r, int draw_ui) {
     }
     if (r->ff && fwrite(r->canvas, 4, (size_t)PX_W * PX_H, r->ff) != (size_t)PX_W * PX_H) { r->tour_failed = 1; pclose(r->ff); r->ff = NULL; }
     r->frames++;
+    if (r->pw_on) r3_power_sample(&r->pw);      /* the battery's draw, at most once a second (it ignores sooner calls); reads no app state */
     if (r->on_progress) {                 /* every frame: on a slow unit a frame takes long, and the cancel hold must be seen within one */
         int pct = r->expected > 0 ? r->frames * 100 / r->expected : 0;
         if (r->on_progress(r, pct > 99 ? 99 : pct, "recording", r->ud) || g_cancel) r->cancelled = 1;
@@ -452,14 +455,18 @@ static int rec_demo_run(unsigned mask, const char *firmware, int firmware_raw, i
     int saved_bind[PANEL_COUNT][NSLOT];                          /* the tour presses buttons by their default roles: the person's own Keymap is put aside for it */
     memcpy(saved_bind, g_bind, sizeof saved_bind);
     keymap_reset_all();
+    r3_power_begin(&r->pw); r->pw_on = 1;     /* phase 1: the tour, with the video encoding beside it (ffmpeg's share is in the system lines) */
     tour(r);
+    r->pw_on = 0;
     memcpy(g_bind, saved_bind, sizeof saved_bind);
     g_stamp_override = NULL;
     if (r->firmware && fm1ntt_halted(a->m)) r3_report_line(&r->log, R3_FAIL, "firmware", "the emulated machine HALTED during the tour (a fault in the firmware or the emulator)");
     double rec_ms = r3_report_ms() - t0;
     int ff_ok = 1;
-    if (r->ff) ff_ok = pclose(r->ff) == 0;
+    if (r->ff) ff_ok = pclose(r->ff) == 0;          /* (waits for ffmpeg to finish the frames: part of the tour's window) */
     r->ff = NULL;
+    r3_report_section(&r->log, "power");
+    r3_report_power_end(&r->log, &r->pw, "tour", 0, 0, NULL);   /* no goals yet: the first unit run sets them (rule 14) */
 
     /* the audio, always kept */
     int wav_ok = 0;
@@ -488,7 +495,10 @@ static int rec_demo_run(unsigned mask, const char *firmware, int firmware_raw, i
         char cmd[1300];
         snprintf(cmd, sizeof cmd, "'%s' -y -loglevel error -i '%s' -i '%s' -c:v copy -c:a aac -b:a 128k -shortest '%s' 2>>'%s/ffmpeg.log'", r->ffmpeg, vtmp, wavp, mp4, r->work);
         if (r->on_progress) r->on_progress(r, 99, "joining the sound", r->ud);
+        R3Power mux;
+        r3_power_begin(&mux);
         mp4_ok = system(cmd) == 0 && is_file(mp4);
+        r3_report_power_end(&r->log, &mux, "mux", 0, 0, NULL);     /* phase 2: joining the sound to the video (ffmpeg; this app waits) */
         r3_report_line(&r->log, mp4_ok ? R3_PASS : R3_FAIL, "video", "%s: H.264 + AAC, 640 x 480, %d fps, %.1f s", mp4_ok ? strrchr(mp4, '/') + 1 : "the mux failed", DEMO_FPS, (double)r->frames / DEMO_FPS);
     }
     r3_report_section(&r->log, "timing");
