@@ -18,7 +18,7 @@ msfa (core/vendor/msfa/, and its port to Rust, core/src/fm6.rs): Google's music-
 
 r3i6nos_report.h (host/vendor/r3i6nos_report.h): the device-report writer, system and card sections and power windows
   Copyright (c) 2026 ANSI Apps (the same holder as this repository). Licence: MIT. Source: https://github.com/joashchee/r3i6nos ,
-  theme/r3i6nos_report.h at commit 8d1c3d844a15e14c479b5a3b5a5c48007cdbfe5e (2026-11-16), copied unchanged. It is vendored so this
+  theme/r3i6nos_report.h at commit f41c5863470180c5448c3f3e0f9c40acce5b72a7 (2026-11-20; updated 2026-11-29 from 8d1c3d8), copied unchanged. It is vendored so this
   repository builds with no r3i6nos checkout. Update it by copying the newer file over it and recording the commit here.
 
 No font, picture or sound from anywhere else is in this repository: the pixel font (host/pix.h) and the icons (scripts/build-icons.ts) are drawn for this project.

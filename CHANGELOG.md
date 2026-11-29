@@ -4,6 +4,7 @@ Add a bullet whenever a change lands. Newest first.
 
 ## Unreleased
 
+- 2026-11-29 (host): the vendored `r3i6nos_report.h` follows r3i6nos's newer copy (its shared progress API, `r3_report_steps` / `r3_report_at`; this app keeps its own progress box for now). Self-test passes.
 - 2026-11-29 (vendored, core tests, host): **the vendored fm1-emu is updated to upstream `3e94cf0`** (from `60645a5`, 207 commits): a three-way merge keeping this project's AArch64 JIT work, with upstream's hardware ISA fixes carried into it by hand where the held-register paths bypass upstream's helpers (register shifts of 32 and up, float NaNs). Upstream fixed both crashes this project had found. Two of `hwfacts`' three known differences are gone. The interpreter is about 10% slower on the M1, the JIT unchanged. The showcase worker's self-test no longer races a fast worker (a test-only hold, `FM1NTT_SHOWCASE_HOLD_MS`).
 - 2026-11-29 (core tests): **determinism on a real firmware** (`core/tests/determinism.rs`): the bundled UNTRUE STEP with scripted input gives the same audio, screens, flash and CPU twice, with the interpreter and with the JIT, and the JIT's sound and screens equal the interpreter's.
 - 2026-11-29 (core example, docs): **the stock 016's region table** read from its package (`core/examples/regions.rs`): VM `0xBA000`, a new SEQ64 area, BTIF `0xEC000`, USER `0xED000` to `0xFF000`; `DX7.bin` holds the 128 presets.
