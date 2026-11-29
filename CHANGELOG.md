@@ -4,6 +4,7 @@ Add a bullet whenever a change lands. Newest first.
 
 ## Unreleased
 
+- 2026-11-29 (host): the showcase worker's stop test spawns its worker at normal priority (a loaded Mac held a nice-19 worker's stop off for over 10 s); the app's workers keep nice 19 and, on Linux, idle scheduling.
 - 2026-11-29 (core, host): **`.syx` banks load into the SOUND preview** from FILES (DX7 32-voice bulk and single-voice dumps, checksummed, bounded; `fm6::parse_syx`, `fm1ntt_syx_voices`). Tested; not heard.
 - 2026-11-29 (core): **glide in `fm6`** (the GLOBAL group's GLIDE now reaches the 6-operator engine too: a new note slides from the last one in the log domain); off, the output is unchanged bit for bit. Tested; not heard.
 - 2026-11-29 (host): the vendored `r3i6nos_report.h` follows r3i6nos's newer copy (its shared progress API, `r3_report_steps` / `r3_report_at`; this app keeps its own progress box for now). Self-test passes.

@@ -2478,6 +2478,7 @@ static int show_may_run(App *a, double now) {
     int playing = fm1ntt_loaded(a->m) && !a->paused && now - (double)a->last_input_ms < 15000.0;
     return !playing && !a->job && !a->want_demo && !a->rec && !a->pl.on && !a->sw_low;
 }
+static int g_show_nice = 19;   /* the worker's niceness; the self-test's stop test uses 0, so a loaded Mac cannot hold the stop off (the app keeps 19) */
 static int show_spawn(App *a, int i) {
     if (a->sw_pid || !g_self_exe[0] || i < 0 || i >= a->nfiles || !fw_is_firmware(a->fpaths[i])) return -1;
     file_sha(a, i);
@@ -2485,10 +2486,10 @@ static int show_spawn(App *a, int i) {
     pid_t pid = fork();
     if (pid < 0) return -1;
     if (pid == 0) {                                                    /* only async-signal-safe calls until the exec */
-        setpriority(PRIO_PROCESS, 0, 19);
+        setpriority(PRIO_PROCESS, 0, g_show_nice);
 #ifdef __linux__
         struct sched_param sp = {0};
-        sched_setscheduler(0, SCHED_IDLE, &sp);
+        if (g_show_nice >= 19) sched_setscheduler(0, SCHED_IDLE, &sp);
 #endif
         int dn = open("/dev/null", O_RDWR);
         if (dn >= 0) { dup2(dn, 0); dup2(dn, 1); dup2(dn, 2); }
@@ -3559,7 +3560,9 @@ static int show_app_selftest(const char *root, App *a, UiState *ui) {
     show_queue(a, 100000.0); ACHECK(a->sw_pid == 0);
     a->bg_demos = 1; a->sw_next_ms = 0; a->sw_cursor = 0;
     setenv("FM1NTT_SHOWCASE_HOLD_MS", "20000", 1);                                                  /* the worker waits: it must still be running when it is stopped and cancelled */
+    g_show_nice = 0;                                                                               /* and at normal priority: what is tested here is the stop, not the niceness */
     show_queue(a, 100000.0);                                                                       /* file 0: no demo, so a worker */
+    g_show_nice = 19;
     unsetenv("FM1NTT_SHOWCASE_HOLD_MS");
     ACHECK(a->sw_pid > 0);
     pid_t first = a->sw_pid;
