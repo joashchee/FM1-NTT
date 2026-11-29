@@ -34,10 +34,10 @@ Researched 2026-11-16 from public pages; **nothing here was run, and none of it 
   listed here as algorithm, feedback, oscillator sync and transpose (section 3's EDIT text adds voice template, rename and copy); MONO one
   note at a time; POLY up to 12.
   The LED states are the firmware's: the core does not expose LEDs, so the host cannot draw them yet.
-- **Unknown, to find out:** the sound engine's interface (closed binary on stock firmware). **The flash chip revisions are answered (2026-11-22, below): units sold since late 2026 carry a UCUN UC25HQ80 (JEDEC `B3 60 14`) in place of the Puya P25Q80H (`85 60 14`); `fm1-emu` models both and `FM1-NTT` can now choose.**
+- **Unknown, to find out:** the sound engine's interface (closed binary on stock firmware). **The flash chip revisions are answered (2026-11-22, below): some units sold since late 2026 carry a UCUN UC25HQ80 (JEDEC `B3 60 14`) in place of the Puya P25Q80H (`85 60 14`), not all (the FM-1 dev wiki, below, names a late-November unit with the Puya); `fm1-emu` models both and `FM1-NTT` can now choose.**
 
 Sources: https://github.com/joakimeriksson/fm1-emu · https://github.com/cicloid/awesome-fm-1 · https://kagaimiq.github.io/jielie/cpu ·
-https://gitee.com/embview/fw-AC792_SDK · docs/fm-1_reference-kit.md
+https://gitee.com/embview/fw-AC792_SDK · https://fm1-dev.github.io/wiki/ (CC BY-SA 4.0; below) · docs/fm-1_reference-kit.md
 
 ## From M-VAVE's own documents (read 2026-11-18)
 
@@ -69,11 +69,11 @@ what a function is for tagged high, medium or low).
   two encoders, two ADC wheels; USB-MIDI, UART MIDI, BLE-MIDI.
 - **Where it adds or differs:**
   - **CPU:** one **pi32v2** core at **240 MHz** (a 24 MHz crystal through a PLL), 16-bit little-endian instruction words. It says "CPU" in the singular; the "two cores" above comes
-    from `awesome-fm-1`. Which is right for the FM-1 is open. The notes call `JL-BR22` strings library lineage, not the chip's name.
+    from `awesome-fm-1`. **Answered (2026-11-29): two cores** (JieLi's SDK sets `CPU_CORE_NUM 2`; the FM-1 dev wiki, below). The 240 MHz is likely low too: the wiki gives 360 MHz under V15's bootloader and 320 MHz under V16's, measured. The notes call `JL-BR22` strings library lineage, not the chip's name.
   - **Engine numbers:** **44118 Hz** sample rate (not 44100), **64-sample blocks**, integer fixed-point, 12 voices of 468 bytes each, a ping-pong buffer pumped by DMA,
     then the effects chain (reverb, phaser, chorus, filters) after the mix, then the internal DAC. Our `fm6` renders at the host rate, so a stock-firmware comparison should
     allow the 44118 against 44100 difference (0.04 %, 0.7 cent) before blaming the engine.
-  - **Flash: 1 MB, linearly mapped.** XIP address is flash offset minus 0x4120 plus 0x02000000 for the app image (`app.bin` at flash 0x4120, 0x8E59C long). Layout: header and
+  - **Flash: 1 MB, linearly mapped.** The notes read the app image (`app.bin` at flash 0x4120, 0x8E59C long) as if it started at 0x02000000 (flash offset minus 0x4120 plus 0x02000000); **that is 0x120 low** (corrected 2026-11-29 from the FM-1 dev wiki, below): flash offset `off` reads at `0x02000000 + off - 0x4000`, so `app.bin` starts at `0x02000120`, the entry m-bootloader's spec gives. **Add 0x120 to FM-1-RE's code and data addresses in `app.bin`** (not its RAM, register or ROM addresses). Layout: header and
     second-stage loader at 0, **app area from 0x4000 (encrypted with the chip key)**, a **VM region at 0x94000** (0x55000: the key-value store for config, the Bluetooth address and the wheel
     calibration), a Bluetooth pairing region at 0xE9000, **user patches at 0xEA000** (0x12000), and the chip's key and MAC data in the last 4 KB (0xFF000).
   - **Boot:** the mask ROM loads the second-stage loader from flash 0xA0, which maps the app area and jumps to the app; the app clears `.bss`, copies `.data` from flash, copies a boot-parameter struct,
@@ -91,9 +91,51 @@ what a function is for tagged high, medium or low).
   - **The 44118 Hz engine rate** is a candidate for the "0.9173 engine factor" measured on OPERATOR (`docs/PORTING.md`): that is about 44100 / 48000 (146.8 cents flat), nowhere near 44118, so the stock engine's rate does **not** explain it; OPERATOR running its engine at a different rate is the likelier cause.
   - **The patch store** (user patches at 0xEA000, 128-byte packed voices) is what a `.fm1save` should eventually model if it is to match the unit; today it does not.
   - **The vendor SysEx magic** `F0 35 59 F7` is worth a line in `docs/FM-1-MIDI.md` once seen on a capture (not confirmed here).
-  - **Open:** the one-core or two-core question, the flash chip revisions, and the effects chain's algorithms (named, not described).
+  - **Open:** ~~the one-core or two-core question~~ (two: below), ~~the flash chip revisions~~ (below), and the effects chain's algorithms (named, not described).
 
 Source: https://github.com/AL-255/FM-1-RE (`docs/architecture.md`, WTFPL).
+
+## From the FM-1 dev wiki (read 2026-11-29; prose and tables only)
+
+Source: the FM-1 Firmware Developers' Wiki, https://fm1-dev.github.io/wiki/ (repository https://github.com/fm1-dev/wiki, branch `master`; it was at
+`sbegueria.github.io/fm1-dev-wiki`, which now 404s). An unofficial community reference for writing FM-1 firmware; each fact is tagged by its source
+(**[HW]** measured on a unit, **[SDK]** JieLi's SDK, **[RE]** reverse engineering, **[CODE]** used by working firmware, **[?]** unverified), and the tags are kept below.
+**Licence:** its text is CC BY-SA 4.0, so nothing here copies its wording: these are the facts, in our own words, with credit (facts carry no copyright);
+its "sketches" are CC0. **It quotes GPL-3.0 code from Felucca and its forks** (rule 3): those code blocks were removed before reading, and one the filter missed
+(Felucca's linker memory layout, as used in DUB-1) was seen but not used. **Nothing here was run, and none of it is checked on a unit by this project.**
+
+- **Cores, clock, rate:** **two pi32v2 cores** [SDK] (answers the question above); single-precision FPU (`-mfprev1`), doubles in software [SDK] [CODE];
+  the clock is **360 MHz under M-VAVE's V15 bootloader and 320 MHz under V16's** [HW] (one unit, a boot probe; m-bootloader's `docs/STOCK-V15-V16.md`);
+  the audio rate is **about 44,117.6 Hz** from the 24 MHz crystal [CODE], which agrees with FM-1-RE's 44118.
+- **Memory map** (as the CPU sees it): low-speed peripherals from `0x00010000` (clock, power, timers, UART, SPI, ADC); radio blocks at `0x11900`, `0x14000`,
+  `0x20000` (Bluetooth Classic), `0x28000` (BLE) and `0x30000` (WiFi MAC with Ralink RT3070's register layout) [RE] [SDK]; AES at `0x41200` [RE];
+  high-speed peripherals from `0x00040000`, the flash controller (SFC) at `0x40200` and XIP decryption at `0x40300` [SDK] [CODE]; **GPIO at `0x50000 + 0x40 x port`**
+  (A=0 to H=7) and pin mux from `0x51000` [SDK] [CODE]; SRAM `0x01C00000`-`0x01C7FFFF` (512 KB used; the SDK says 578 KB in all; no external RAM) [SDK] [CODE];
+  the mask ROM starts the bootloader at `0x01C02000` and the staged updater at `0x01C0A800` [RE]; boot info, the update mailbox (`0x01C7FD88`) and the
+  **vector table at `0x01C7FE00`** in `0x01C7FD50`-`0x01C7FFFF` [CODE]; the CPU control block at `0x01EEE000` (cache control `0x01EEE008`, guard limits,
+  performance counters) [SDK]; **the interrupt controller at `0x01EEF000`** [CODE]; **the data cache's 8 ways of 4 KiB at `0x01F28000`**, of which 1 to 7 can be
+  plain RAM (**stock V15 uses 7**) [HW]; the XIP window at `0x02000000` (above), entry `0x02000120` for every known image [CODE] [RE]; the ROM at `0xFFC00000`,
+  with stock V13 calling ROM services at fixed addresses (flash read `0xFFC00404`, write `0xFFC00476`, delay `0xFFC05C4C`, P33 read and write
+  `0xFFC00EEA` / `0xFFC00F2E`) [RE]. Writing `usb_update_mode\0` at `0x01C7FD80` and resetting enters the ROM's download mode [CODE] [HW]. The app slot is
+  `0x8DFBC` bytes in the stock layout [CODE]. **For the core:** a firmware that uses cache ways as RAM, or the ROM services, needs both modelled; the stock 016 boots,
+  so the vendored core covers what it uses, but these addresses are the ones to name in the MEMORY panel and a register-level step.
+- **Board:** an ST7789-class 240 x 240 RGB565 TFT on SPI1, backlight on PA2 active low [HW]; the 27 keys, 14 buttons and **7 encoders in one diode matrix behind two
+  74HC595s** [HW], scanned as 11 columns [CODE]; **LEDs share the matrix columns** (four LED lines, PH6, PH9, PA9, PA10; brightness by how long a column is
+  selected) [CODE] [HW]; MASTER on ADC channel 4 (PB6, 10-bit), the battery divider on PB1, the headphone switch on PB5 (low with headphones in) [HW] [CODE];
+  stereo out through ALNK0 (I2S: PC0 MCLK, PC1 BCLK, PC2 LRCK, PC6 data), internal converter or separate codec disputed [CODE] [?]; USB 1.1 full-speed MIDI,
+  TRS MIDI in on UART1 (PH8) [CODE]; a 2000 mAh 3.7 V pouch on a three-pin plug (+, -, NTC) [HW]; **no debug header**, recovery over USB only [HW].
+- **Flash chips:** both JEDEC ids `856014` (Puya) and `B36014` (UC25HQ80), chip key `0x980F` on known units; **not every new unit has the UC25HQ80** (one bought
+  in late November 2026 still had the Puya) [HW]. **DUB-1 1.4.3** (in `r36s/firmware-audit.tsv`) accepts only the Puya id, so on a UC25HQ80 it cannot save or
+  reinstall over itself; **1.4.4 fixes it** (fm1-dub#14, #15). OG Synth before 1.0.2 had the same fault.
+- **Second core:** core 1 starts at power-on, before the audio and timers; **some units' core 1 misreads shared RAM** (keremimo/melodee#17), so a firmware may fall
+  back to one core [HW]. Bears on the core's two-core model and on the determinism tests: what we model is the correct chip, not those units.
+- **Emulators and tools not tracked here before:** **FM1.Pocket** (UtopickDesigns, MIT): a fork of `fm1-emu` as an offline web app and an Android app (native, the
+  second core on a second phone core; its README says a Galaxy S23 plays 386DX at 240 MHz), which also backs up and installs over Web MIDI; with the **Tether**
+  firmware on a unit, the emulated firmware's screen, sound and LEDs go to the FM-1 and its controls come back. **m-apps** (MIT, Rust programs run from RAM by
+  m-bootloader), **jieli-ida** (MIT, an IDA module for pi32v2), **m-card** (CC0, a microSD board on the screen's SPI1). Not read further.
+
+Source: https://github.com/fm1-dev/wiki (`docs/Hardware-Overview.md`, `Memory-Map.md`, `Controls.md`, `Second-Core.md`, `Simulators-and-Emulators.md`,
+`Known-Projects.md`, `License.md`; CC BY-SA 4.0).
 
 ## From FM-1 Studio's README and the maintainer (2026-11-22; README only, no source read)
 
