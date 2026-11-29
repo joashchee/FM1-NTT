@@ -14,7 +14,9 @@
 /// 2: the firmware lines run after a warm-up past the firmware's boot (version 1 timed its cheap first seconds).
 /// 3: adds the sound engine's load (`sound.fm6.voices*.load`); the core and firmware lines are unchanged, so a version 2 file's numbers still compare by hand.
 /// 4: the nop loop is a loop (its goto went to RAM before), run with the loop skip off; adds the addition loop (`core.add.*`). Not comparable with 1 to 3.
-pub const WORKLOAD_VERSION: u32 = 4;
+/// 5: the firmware windows play a fixed input script (notes, a chord, an encoder, MIDI: `FW_SCRIPT` in `host/report.h`) instead of idling. The core,
+///    memory, screen and sound lines are unchanged, so a version 4 file's numbers for those still compare by hand.
+pub const WORKLOAD_VERSION: u32 = 5;
 /// Where a raw image is entered (Felucca's entry; the same as `fm1ntt_load_raw`'s FM1_ENTRY_FELUCCA).
 pub const ENTRY: u32 = 0x0200_0120;
 /// `goto` from ENTRY+16 to ENTRY.

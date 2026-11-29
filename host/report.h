@@ -164,6 +164,35 @@ static fm1ntt_machine *fw_boot_warm(const char *path, int raw, double *warm_ms, 
     *warm_s = (t - w0) / 1000.0;
     return m;
 }
+/* The fixed input script the firmware windows play (workload 5), so every platform times the same firmware playing the same notes, not idling: one 2 s cycle of
+ * emulated time from the end of the warm-up, over and over: three notes up the keyboard, a three-note chord, a turn of the SELECT encoder, a MIDI note into the
+ * jack. Applied between render calls once the emulated clock has reached each step's time, so the same firmware gets the same input at the same emulated
+ * moments on any computer (to the 23 ms of one call). */
+enum { FWS_KEY, FWS_ENC, FWS_MIDI };
+typedef struct { int ms, kind, a, b, c; } FwStep;
+static const FwStep FW_SCRIPT[] = {
+    {0, FWS_KEY, 26, 1, 0}, {200, FWS_KEY, 26, 0, 0}, {250, FWS_KEY, 30, 1, 0}, {450, FWS_KEY, 30, 0, 0}, {500, FWS_KEY, 33, 1, 0}, {700, FWS_KEY, 33, 0, 0},
+    {750, FWS_KEY, 26, 1, 0}, {750, FWS_KEY, 30, 1, 0}, {750, FWS_KEY, 33, 1, 0}, {1250, FWS_KEY, 26, 0, 0}, {1250, FWS_KEY, 30, 0, 0}, {1250, FWS_KEY, 33, 0, 0},
+    {1300, FWS_ENC, 0, 1, 0}, {1500, FWS_MIDI, 0x90, 60, 100}, {1800, FWS_MIDI, 0x80, 60, 0},
+};
+#define FW_SCRIPT_N ((int)(sizeof FW_SCRIPT / sizeof *FW_SCRIPT))
+#define FW_SCRIPT_CYCLE_MS 2000
+typedef struct { uint64_t t0; int next; uint64_t cycle; } FwScript;
+static void fw_script_begin(FwScript *s, fm1ntt_machine *m) { s->t0 = fm1ntt_ms(m); s->next = 0; s->cycle = 0; }
+/* What has come due since the last call goes into the machine. */
+static void fw_script_tick(FwScript *s, fm1ntt_machine *m) {
+    uint64_t now = fm1ntt_ms(m) - s->t0;
+    for (int guard = 0; guard < 4 * FW_SCRIPT_N; guard++) {
+        const FwStep *st = &FW_SCRIPT[s->next];
+        if (s->cycle * FW_SCRIPT_CYCLE_MS + (uint64_t)st->ms > now) break;
+        if (st->kind == FWS_KEY) fm1ntt_key(m, st->a, st->b);
+        else if (st->kind == FWS_ENC) fm1ntt_encoder(m, st->a, st->b);
+        else { fm1ntt_midi_in(m, st->a); fm1ntt_midi_in(m, st->b); fm1ntt_midi_in(m, st->c); }
+        if (++s->next == FW_SCRIPT_N) { s->next = 0; s->cycle++; }
+    }
+}
+static void fw_render_scripted(fm1ntt_machine *m, FwScript *s, int16_t *pcm, int frames, uint32_t cap) { fm1ntt_render(m, pcm, frames, cap); fw_script_tick(s, m); }
+
 static int speed_firmware_windows(const char *path, int raw, int jit, int pace, double seconds, double xs[BENCH_RUNS], double *emu_ms, int *halted, double *warm_ms, double *warm_s) {
     double t = 0;
     fm1ntt_machine *m = fw_boot_warm(path, raw, warm_ms, warm_s);
@@ -172,11 +201,12 @@ static int speed_firmware_windows(const char *path, int raw, int jit, int pace, 
     fm1ntt_jit(m, jit);
     fm1ntt_pace(m, pace);
     double emu = 0;
+    FwScript sc; fw_script_begin(&sc, m);
     for (int i = 0; i < BENCH_RUNS && !fm1ntt_halted(m); i++) {
         double t0 = r3_report_ms();
         uint64_t ms0 = fm1ntt_ms(m);
         t = t0;
-        while (t - t0 < seconds * 1000.0 && !fm1ntt_halted(m)) { fm1ntt_render(m, pcm, 1024, 4000000); t = r3_report_ms(); }
+        while (t - t0 < seconds * 1000.0 && !fm1ntt_halted(m)) { fw_render_scripted(m, &sc, pcm, 1024, 4000000); t = r3_report_ms(); }
         emu = (double)(fm1ntt_ms(m) - ms0);
         xs[i] = emu / (t - t0);
     }
@@ -202,10 +232,12 @@ static int firmware_bufcost(const char *path, int raw, int jit, int pace, double
     static double ms[256];
     int n = 0;
     double t0 = r3_report_ms();
+    FwScript sc; fw_script_begin(&sc, m);
     while (n < 256 && (n < 16 || r3_report_ms() - t0 < seconds * 1000.0) && !fm1ntt_halted(m)) {
         double a = r3_report_ms();
         fm1ntt_render(m, pcm, 512, UINT32_MAX);
         ms[n++] = r3_report_ms() - a;
+        fw_script_tick(&sc, m);                                          /* (the input outside the timing: it is the render that is measured) */
     }
     int ok = !fm1ntt_halted(m) && n > 0;
     fm1ntt_free(m);
@@ -244,13 +276,14 @@ static int speed_firmware_pin_ab(const char *path, int raw, int jit, int pace, d
     fm1ntt_jit(m, jit);
     fm1ntt_pace(m, pace);
     int ok = 1;
+    FwScript sc; fw_script_begin(&sc, m);
     for (int i = 0; i < BENCH_RUNS && ok && !fm1ntt_halted(m); i++) {
         for (int k = 0; k < 2 && ok; k++) {
             int mode = (i & 1) ? 1 - k : k;
             if (thr_pin_set(&pin, mode) != 0) { snprintf(r->why, sizeof r->why, "the kernel refused to place the threads"); ok = 0; break; }
             double t0 = r3_report_ms(), t = t0;
             uint64_t ms0 = fm1ntt_ms(m);
-            while (t - t0 < seconds * 1000.0 && !fm1ntt_halted(m)) { fm1ntt_render(m, pcm, 1024, 4000000); t = r3_report_ms(); }
+            while (t - t0 < seconds * 1000.0 && !fm1ntt_halted(m)) { fw_render_scripted(m, &sc, pcm, 1024, 4000000); t = r3_report_ms(); }
             r->emu_ms = (double)(fm1ntt_ms(m) - ms0);
             (mode ? r->pin_x : r->free_x)[i] = r->emu_ms / (t - t0);
         }
@@ -337,7 +370,8 @@ static void fw_jit_diag(Bench *b, const char *path, int raw, int pace, double se
     if (!fm1ntt_jit_report(m, a, sizeof a)) a[0] = 0;
     double t0 = r3_report_ms();
     t = t0;
-    while (t - t0 < seconds * 1000.0 && !fm1ntt_halted(m)) { fm1ntt_render(m, pcm, 1024, 4000000); t = r3_report_ms(); }
+    FwScript sc; fw_script_begin(&sc, m);
+    while (t - t0 < seconds * 1000.0 && !fm1ntt_halted(m)) { fw_render_scripted(m, &sc, pcm, 1024, 4000000); t = r3_report_ms(); }
     if (!fm1ntt_jit_report(m, z, sizeof z)) z[0] = 0;
     snprintf(line, sizeof line, "# jit (pace %d, counters on) after the warm-up: %s\n# jit (pace %d, counters on) after one %.2f s window: %s\n", pace, a, pace, seconds, z);
     bench_note(b, "%s", line);
@@ -519,7 +553,7 @@ static int bench_run(App *a, double seconds, const char *fw, int fw_raw, char *r
             report_progress(!jit ? "the firmware, interpreter" : pace ? "the firmware, native JIT, paced" : "the firmware, native JIT", 8 + v, steps, b.path);
             double xs[BENCH_RUNS], emu = 0, warm_ms = 0, warm_s = 0;
             int halted = 0, ok = speed_firmware_windows(fw, fw_raw, jit, pace, seconds, xs, &emu, &halted, &warm_ms, &warm_s);
-            if (ok) { char wl[160]; snprintf(wl, sizeof wl, "# fw warm-up: %.0f emulated ms in %.1f s, then %d windows of %.2f s\n", warm_ms, warm_s, BENCH_RUNS, seconds); bench_note(&b, "%s", wl); }
+            if (ok) { char wl[200]; snprintf(wl, sizeof wl, "# fw warm-up: %.0f emulated ms in %.1f s, then %d windows of %.2f s playing the fixed input script (%d steps a %d ms cycle)\n", warm_ms, warm_s, BENCH_RUNS, seconds, FW_SCRIPT_N, FW_SCRIPT_CYCLE_MS); bench_note(&b, "%s", wl); }
             char key[160];
             if (pace) snprintf(key, sizeof key, "fw.%016llx.jit.pace%d.xrt", h, pace);
             else snprintf(key, sizeof key, "fw.%016llx.%s.xrt", h, jit ? "jit" : "interp");

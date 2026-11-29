@@ -5063,7 +5063,7 @@ static int selftest(void) {
         if (bt) {
             char *txt = malloc(bn + 1);
             memcpy(txt, bt, bn); txt[bn] = 0;
-            CHECK(strstr(txt, "# fm1ntt benchmark\nformat: 1\n") == txt && strstr(txt, "\nworkload: 4\n") && strstr(txt, "\nplatform: ") && strstr(txt, "\ncpu: ") && strstr(txt, "\n== results ==\n"));
+            CHECK(strstr(txt, "# fm1ntt benchmark\nformat: 1\n") == txt && strstr(txt, "\nworkload: 5\n") && strstr(txt, "\nplatform: ") && strstr(txt, "\ncpu: ") && strstr(txt, "\n== results ==\n"));
             CHECK(strstr(txt, "\nBENCH core.nop.interp: ") && strstr(txt, "\nBENCH core.add.interp: ") && strstr(txt, "\nBENCH core.add.interp.xrt: ") && strstr(txt, "\nBENCH core.boot: ") && strstr(txt, "\nBENCH core.reset: ") && strstr(txt, "\nBENCH mem.read: ") &&
                   strstr(txt, "\nBENCH screen.draw.standard: ") && strstr(txt, "\nBENCH screen.draw.zoomed: ") && strstr(txt, "\nBENCH io.flash.write: ") && strstr(txt, "\nBENCH io.flash.read: "));
             CHECK(strstr(txt, "\nBENCH sound.fm6.voices1.load: ") && strstr(txt, "\nBENCH sound.fm6.voices6.load: ") && strstr(txt, "\nBENCH sound.fm6.voices12.load: "));
@@ -5327,6 +5327,18 @@ static int selftest(void) {
             CHECK(fm1ntt_break_hit(bm));
             a.paused = 0; brk_poll(&a); CHECK(!a.brk_stopped && !fm1ntt_break_hit(bm));        /* resumed: it goes on from there */
             act(&a, A_BACK); CHECK(!a.brk_armed && !fm1ntt_break_get(bm, NULL, NULL));
+            {   /* the benchmark's input script (workload 5): the first note goes down at once, comes up by 200 emulated ms, the chord holds three keys */
+                FwScript sc; fw_script_begin(&sc, bm);
+                fw_script_tick(&sc, bm); CHECK(fm1ntt_keys_down(bm) >> 26 & 1);
+                uint64_t t0 = fm1ntt_ms(bm);
+                while (fm1ntt_ms(bm) - t0 < 230 && !fm1ntt_halted(bm)) fw_render_scripted(bm, &sc, buf, 512, 4000000);
+                CHECK(!(fm1ntt_keys_down(bm) >> 26 & 1));
+                while (fm1ntt_ms(bm) - t0 < 800 && !fm1ntt_halted(bm)) fw_render_scripted(bm, &sc, buf, 512, 4000000);
+                CHECK((fm1ntt_keys_down(bm) & ((1ull << 26) | (1ull << 30) | (1ull << 33))) == ((1ull << 26) | (1ull << 30) | (1ull << 33)));
+                while (fm1ntt_ms(bm) - t0 < 2100 && !fm1ntt_halted(bm)) fw_render_scripted(bm, &sc, buf, 512, 4000000);
+                CHECK(sc.cycle == 1 && (fm1ntt_keys_down(bm) >> 26 & 1));                            /* round again */
+                for (int k = 14; k <= 40; k++) fm1ntt_key(bm, k, 0);
+            }
             a.m = keep; fm1ntt_free(bm); free(fw);
             a.panel = PANEL_FILES; a.paused = 0;
         }
