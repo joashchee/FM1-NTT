@@ -9,7 +9,8 @@ use std::ffi::c_int;
 /// The most frames one render call may ask for.
 const MAX_FRAMES: usize = 1 << 20;
 
-pub struct Fm6Handle(Synth);
+/// The synth, its sample rate, and where queued messages fall in a buffer (`fm1ntt_fm6_render_events`).
+pub struct Fm6Handle(Synth, f64, crate::evq::Clock);
 
 /// A plain test voice (a 99-level sine on operator 1, algorithm 32, full-rate envelope) for a handle made without one.
 fn init_voice() -> [u8; 128] {
@@ -43,7 +44,7 @@ pub unsafe extern "C" fn fm1ntt_fm6_new(sample_rate: f64, voice: *const u8) -> *
     match Synth::new(sample_rate, &v) {
         Ok(s) => {
             set_error(None);
-            Box::into_raw(Box::new(Fm6Handle(s)))
+            Box::into_raw(Box::new(Fm6Handle(s, sample_rate, crate::evq::Clock::new())))
         }
         Err(e) => {
             set_error(Some(e.to_string()));
@@ -147,6 +148,46 @@ pub unsafe extern "C" fn fm1ntt_fm6_render(h: *mut Fm6Handle, out: *mut i16, fra
         return 0;
     }
     h.0.render(std::slice::from_raw_parts_mut(out, frames));
+    frames
+}
+
+/// Mono, `frames` samples, with the MIDI of `q` that falls in this buffer applied at its own frame: note on and off (any channel), and all notes off (CC 120 and 123).
+/// `now_us` is the host's clock at the call, the clock the pusher stamped with; no lock is shared with the pusher. The frames written (0 for more than 1 << 20, or a null).
+///
+/// # Safety
+/// `out` has room for `frames` samples; `h` and `q` are null or live; only the calling thread consumes `q`.
+#[no_mangle]
+pub unsafe extern "C" fn fm1ntt_fm6_render_events(h: *mut Fm6Handle, q: *const crate::capi_inst::EvqHandle, now_us: u64, out: *mut i16, frames: usize) -> usize {
+    let (Some(h), Some(q), false) = (h.as_mut(), q.as_ref(), out.is_null()) else { return 0 };
+    if frames > MAX_FRAMES {
+        return 0;
+    }
+    let out = std::slice::from_raw_parts_mut(out, frames);
+    let (start, per_us) = h.2.window(now_us, frames, h.1);
+    let mut at = 0usize;
+    while let Some(m) = q.0.peek() {
+        let off = (m.ts_us as f64 - start) * per_us;
+        if off >= frames as f64 {
+            break;
+        }
+        q.0.pop();
+        let frame = (off.max(0.0) as usize).max(at).min(frames);
+        if frame > at {
+            h.0.render(&mut out[at..frame]);
+            at = frame;
+        }
+        if m.kind != crate::evq::Kind::Midi || m.len < 2 {
+            continue;
+        }
+        let b = &m.bytes[..usize::from(m.len)];
+        match (b[0] & 0xF0, b.get(1).copied().unwrap_or(0) & 0x7F, b.get(2).copied().unwrap_or(0) & 0x7F) {
+            (0x90, n, v) if v > 0 => h.0.note_on(n, v),
+            (0x80 | 0x90, n, _) => h.0.note_off(n),
+            (0xB0, 120 | 123, _) => h.0.all_off(),
+            _ => {}
+        }
+    }
+    h.0.render(&mut out[at..]);
     frames
 }
 
@@ -415,6 +456,35 @@ mod tests {
             assert_eq!(fm1ntt_package_voices(std::ptr::null(), 0, out.as_mut_ptr(), 2), 0);
             assert_eq!(fm1ntt_package_voices([1u8, 2, 3].as_ptr(), 3, out.as_mut_ptr(), 2), 0);
             assert_eq!(fm1ntt_package_voices([1u8, 2, 3].as_ptr(), 3, out.as_mut_ptr(), 0), 0);
+        }
+    }
+
+    #[test]
+    fn fm6_takes_queued_midi_at_its_own_frame() {
+        use crate::capi_inst::{fm1ntt_evq_free, fm1ntt_evq_len, fm1ntt_evq_new, fm1ntt_evq_push};
+        unsafe {
+            let h = fm1ntt_fm6_new(44100.0, std::ptr::null());
+            let q = fm1ntt_evq_new(16);
+            let mut out = vec![0i16; 441];
+            assert_eq!(fm1ntt_fm6_render_events(h, q, 100_000, out.as_mut_ptr(), 441), 441); // starts the clock: 441 frames end at 100 ms
+            assert!(out.iter().all(|&x| x == 0));
+            let on = [0x90u8, 69, 127];
+            assert_eq!(fm1ntt_evq_push(q, 105_000, on.as_ptr(), 3), 0); // half way through the next 10 ms buffer
+            assert_eq!(fm1ntt_fm6_render_events(h, q, 110_000, out.as_mut_ptr(), 441), 441);
+            assert!(out[..200].iter().all(|&x| x == 0), "silent before its frame");
+            assert!(out[240..].iter().any(|&x| x != 0), "sounds from its frame");
+            assert_eq!(fm1ntt_evq_len(q), 0);
+            let off = [0xB0u8, 123, 0];
+            fm1ntt_evq_push(q, 110_000, off.as_ptr(), 3);
+            for k in 0..200u64 {
+                fm1ntt_fm6_render_events(h, q, 120_000 + k * 10_000, out.as_mut_ptr(), 441);
+            }
+            assert_eq!(fm1ntt_fm6_sounding(h), 0, "all notes off: released, and silent after the release");
+            assert_eq!(fm1ntt_fm6_render_events(std::ptr::null_mut(), q, 0, out.as_mut_ptr(), 4), 0);
+            assert_eq!(fm1ntt_fm6_render_events(h, std::ptr::null(), 0, out.as_mut_ptr(), 4), 0);
+            assert_eq!(fm1ntt_fm6_render_events(h, q, 0, std::ptr::null_mut(), 4), 0);
+            fm1ntt_evq_free(q);
+            fm1ntt_fm6_free(h);
         }
     }
 

@@ -307,7 +307,7 @@ static void inst_note_q(App *a, int *slot, int note, int down) {
 }
 static void pv_note(App *a, int *slot, int note, int down) {
     if (!a->pv && !a->inst) return;
-    if (a->inst && a->evq) { inst_note_q(a, slot, note, down); return; }
+    if (a->evq) { inst_note_q(a, slot, note, down); return; }      /* the instrument or the fm6 preview: through the lock-free queue, each note at its own frame */
     lock(a);
     if (a->inst) {
         if (down) { if (*slot) fm1ntt_inst_note_off(a->inst, *slot - 1); *slot = note + 1; fm1ntt_inst_note_on(a->inst, note, 100); }
@@ -1027,6 +1027,7 @@ static void audio_step(App *a, int16_t *out, size_t frames) {
             size_t n = frames - at < 4096 ? frames - at : 4096;
             if (a->inst && a->evq) fm1ntt_inst_render_events(a->inst, a->evq, now_us(), mono, n);
             else if (a->inst) fm1ntt_inst_render(a->inst, mono, n);
+            else if (a->evq) fm1ntt_fm6_render_events(a->pv, a->evq, now_us(), mono, n);
             else fm1ntt_fm6_render(a->pv, mono, n);
             for (size_t i = 0; i < n; i++) for (int ch = 0; ch < 2; ch++) {
                 int v = out[2 * (at + i) + ch] + mono[i];
@@ -1130,7 +1131,7 @@ static void midi_in_route(App *a, const MidiMsg *m) {
     a->last_input_ms = SDL_GetTicks();
     if (a->min_chan && m->b[0] >= 0x80 && m->b[0] < 0xF0 && (m->b[0] & 15) + 1 != a->min_chan) { a->min_filtered++; return; }
     a->min_routed++;
-    if (a->inst && a->evq && a->pv_on) { fm1ntt_evq_push(a->evq, m->ts, m->b, m->n); return; }
+    if ((a->inst || a->pv) && a->evq && a->pv_on) { fm1ntt_evq_push(a->evq, m->ts, m->b, m->n); return; }
     if (a->pv && !a->inst && a->pv_on) {
         int st = m->b[0] & 0xF0;
         lock(a);

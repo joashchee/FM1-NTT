@@ -4,6 +4,7 @@ Add a bullet whenever a change lands. Newest first.
 
 ## Unreleased
 
+- 2026-11-30 (core, host): **the fm6 preview takes its notes from the lock-free queue** (`fm1ntt_fm6_render_events`), as an instrument does: each note at its own frame, no lock with the UI. **`scripts/sanitize.sh`**: the host's full self-test under ASan and UBSan in Debian 12 under Docker (ok, no report).
 - 2026-11-30 (host): **benchmark workload 5**: the firmware windows play a fixed input script (notes, a chord, an encoder click, a MIDI note) by the emulated clock instead of idling, so platforms time the same firmware playing the same notes; `fw.*` lines of workload 4 no longer compare.
 - 2026-11-29 (host): **the FM-1's address map named in the panels**: MEMORY names what its first row is (vector table, boot info and mailbox, bootloader, staged updater) and a step on CPU names where the pc landed (also the peripheral blocks, the cache ways and the mask ROM), from `docs/HARDWARE.md`.
 - 2026-11-29 (docs): **FM1.Pocket's READMEs read** (MIT, no code): its two-core thread, Web MIDI install through m-bootloader, Tether and the input-script format, in `docs/HARDWARE.md`; two roadmap items from it.

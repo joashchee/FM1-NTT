@@ -13,7 +13,7 @@ const MAX_SAMPLE_BYTES: usize = 64 << 20;
 pub struct InstHandle(Instrument, Option<Package>);
 
 /// The lock-free queue of timestamped MIDI from one thread to the audio thread (`evq.rs`).
-pub struct EvqHandle(crate::evq::EventQueue);
+pub struct EvqHandle(pub(crate) crate::evq::EventQueue);
 
 /// A queue of at least `capacity` messages (16 to 65536). **One thread pushes and one thread renders**; nothing here locks.
 #[no_mangle]
