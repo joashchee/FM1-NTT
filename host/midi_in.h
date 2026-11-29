@@ -55,6 +55,7 @@ typedef struct {
     SDL_Thread *th;
     char dir[200];
     uint32_t wake;                        /* the SDL user event type that wakes the main loop (0: none) */
+    char name[48];                        /* the first open device's name, for the panels ("" when none); guarded by mu */
 #ifdef __APPLE__
     MIDIClientRef client;
     MIDIPortRef port;
@@ -78,6 +79,33 @@ static void midi_in_push(MidiIn *m, const uint8_t *b, int n) {
     }
     SDL_UnlockMutex(m->mu);
     if (wake && m->wake) { SDL_Event e; SDL_zero(e); e.type = m->wake; SDL_PushEvent(&e); }
+}
+/* The device name shown on the MIDI and MONITOR panels (upper case, printable). */
+static void midi_in_set_name(MidiIn *m, const char *name) {
+    char t[48];
+    int k = 0;
+    for (const char *q = name; *q && k < (int)sizeof t - 1; q++) t[k++] = (char)((*q >= 'a' && *q <= 'z') ? *q - 32 : (*q >= 32 && *q < 127) ? *q : '?');
+    t[k] = 0;
+    SDL_LockMutex(m->mu);
+    snprintf(m->name, sizeof m->name, "%s", t);
+    SDL_UnlockMutex(m->mu);
+}
+static void midi_in_name(MidiIn *m, char *out, size_t n) {
+    out[0] = 0;
+    if (!m->mu) return;
+    SDL_LockMutex(m->mu);
+    snprintf(out, n, "%s", m->name);
+    SDL_UnlockMutex(m->mu);
+}
+/* Linux: the card's short name (/proc/asound/card<N>/id: "FM1", "KEYSTEP") for midiC<N>D<d>, else the device's own name. */
+static void midi_in_dev_label(const char *dev, char *out, size_t n) {
+    snprintf(out, n, "%s", dev);
+    int card = atoi(dev + 5);
+    char p[64], id[40] = "";
+    snprintf(p, sizeof p, "/proc/asound/card%d/id", card);
+    FILE *f = fopen(p, "r");
+    if (f) { if (fgets(id, sizeof id, f)) id[strcspn(id, "\r\n")] = 0; fclose(f); }
+    if (id[0]) snprintf(out, n, "%s", id);
 }
 /* The oldest waiting message, or 0. */
 static int midi_in_pop(MidiIn *m, MidiMsg *out) {
@@ -128,7 +156,12 @@ static int midi_in_thread(void *arg) {
     uint32_t last_scan = 0;
     while (!m->stop) {
         uint32_t t = SDL_GetTicks();
-        if (!nd || t - last_scan >= 1000) { midi_in_scan(m, dev, &nd); last_scan = t; m->devs = nd; }
+        if (!nd || t - last_scan >= 1000) {
+            midi_in_scan(m, dev, &nd); last_scan = t; m->devs = nd;
+            char l[48] = "";
+            if (nd) midi_in_dev_label(dev[0].name, l, sizeof l);
+            midi_in_set_name(m, l);
+        }
         if (!nd) { SDL_Delay(200); continue; }
         struct pollfd pf[MIN_DEVS];
         for (int i = 0; i < nd; i++) { pf[i].fd = dev[i].fd; pf[i].events = POLLIN; pf[i].revents = 0; }
@@ -143,6 +176,9 @@ static int midi_in_thread(void *arg) {
                 close(dev[i].fd);
                 dev[i] = dev[--nd];
                 m->devs = nd;
+                char l[48] = "";
+                if (nd) midi_in_dev_label(dev[0].name, l, sizeof l);
+                midi_in_set_name(m, l);
                 SDL_Delay(50);
             }
         }
@@ -180,6 +216,12 @@ static void midi_in_tick(MidiIn *m) {
         if (MIDIPortConnectSource(m->port, e, (void *)(intptr_t)(slot + 1)) == noErr) m->connected[m->nconnected++] = e;
     }
     m->devs = m->nconnected;
+    if (m->nconnected && !m->name[0]) {               /* the first source's display name */
+        CFStringRef cs = NULL;
+        char l[48] = "";
+        if (MIDIObjectGetStringProperty(m->connected[0], kMIDIPropertyDisplayName, &cs) == noErr && cs) { CFStringGetCString(cs, l, sizeof l, kCFStringEncodingUTF8); CFRelease(cs); }
+        midi_in_set_name(m, l[0] ? l : "COREMIDI SOURCE");
+    }
 #else
     (void)m;
 #endif

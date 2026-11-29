@@ -252,6 +252,9 @@ typedef struct {
     uint64_t midi_queued, midi_dropped;
     int midi_in_devs;                 /* USB MIDI inputs open (-1: no reader) */
     uint64_t midi_in_got;             /* messages received from them */
+    int midi_in_chan;                 /* the channel filter: 0 all, 1 to 16 */
+    uint64_t midi_in_filtered;        /* channel messages it dropped */
+    char midi_in_name[48];            /* the first device's name ("" none) */
     /* sound */
     int level_l, level_r, peak_l, peak_r;
     int16_t scope[PX_SCOPE];
@@ -642,7 +645,7 @@ static inline void px_panel_midi(uint32_t *c, PxRect r, const UiState *u, int na
     px_text(c, x, r.y + 92, line, C_TEXT, 1, w);
     snprintf(line, sizeof line, "DROPPED  %llu", (unsigned long long)u->midi_dropped);
     px_text(c, x, r.y + 104, line, u->midi_dropped ? C_WARN : C_TEXT, 1, w);
-    px_text(c, x, r.y + 116, "(NO RECEIVER SET UP = DROPPED)", C_DIM, 1, w);
+    px_text(c, x, r.y + 116, narrow ? "NO RECEIVER: DROPPED" : "(NO RECEIVER SET UP = DROPPED)", C_DIM, 1, w);
     int per = narrow ? 8 : 16;
     px_box(c, (PxRect){r.x + 4, r.y + 138, r.w - 8, 90}, "SENT BYTES");
     for (int i = 0; i < u->midi_log_n; i++) {
@@ -652,13 +655,18 @@ static inline void px_panel_midi(uint32_t *c, PxRect r, const UiState *u, int na
     if (!u->midi_log_n) px_text(c, x, r.y + 150, "NOTHING SENT YET", C_DIM, 1, w);
     px_box(c, (PxRect){r.x + 4, r.y + 236, r.w - 8, 40}, "FROM THE FM-1");
     px_wrap(c, x, r.y + 248, "ITS MIDI OUT IS NOT EXPOSED BY THE CORE YET", C_DIM, w, 2);
-    px_box(c, (PxRect){r.x + 4, r.y + 284, r.w - 8, 40}, "USB MIDI IN");
+    px_box(c, (PxRect){r.x + 4, r.y + 284, r.w - 8, 64}, "USB MIDI IN");
     if (u->midi_in_devs < 0) px_text(c, x, r.y + 296, "NOT AVAILABLE", C_DIM, 1, w);
     else {
-        snprintf(line, sizeof line, "DEVICES  %d", u->midi_in_devs);
+        if (u->midi_in_devs && u->midi_in_name[0]) snprintf(line, sizeof line, "DEVICES  %d  %s", u->midi_in_devs, u->midi_in_name);
+        else snprintf(line, sizeof line, "DEVICES  %d", u->midi_in_devs);
         px_text(c, x, r.y + 296, line, u->midi_in_devs ? C_OK : C_DIM, 1, w);
-        snprintf(line, sizeof line, "RECEIVED %llu", (unsigned long long)u->midi_in_got);
+        if (u->midi_in_chan) snprintf(line, sizeof line, narrow ? "CHANNEL  %d ONLY" : "CHANNEL  %d ONLY (L2 R2 CHANGES)", u->midi_in_chan);
+        else snprintf(line, sizeof line, narrow ? "CHANNEL  ALL" : "CHANNEL  ALL (L2 R2 CHANGES)");
         px_text(c, x, r.y + 308, line, C_TEXT, 1, w);
+        snprintf(line, sizeof line, "RECEIVED %llu", (unsigned long long)u->midi_in_got);
+        px_text(c, x, r.y + 320, line, C_TEXT, 1, w);
+        if (u->midi_in_filtered) { snprintf(line, sizeof line, "FILTERED %llu", (unsigned long long)u->midi_in_filtered); px_text(c, x, r.y + 332, line, C_DIM, 1, w); }
     }
 }
 

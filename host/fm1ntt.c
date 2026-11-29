@@ -95,6 +95,8 @@ typedef struct {
     PmStick rstick;                     /* the right stick as the d-pad on the panels that are not MACHINE */
     Toast toast;                        /* the hot-plug toast over row 0 */
     MidiIn min;                         /* USB MIDI input (host/midi_in.h): a ring the main loop empties into the instrument or the machine */
+    int min_chan;                       /* USB MIDI in's channel filter: 0 every channel, 1 to 16 that channel only (MIDI panel's context menu); system messages always pass */
+    uint64_t min_filtered;              /* channel messages the filter dropped */
     int min_on;                         /* the reader started */
     uint64_t min_routed;                /* messages sent on */
     volatile int master_att;            /* percent the master level is cut by (0: unity) */
@@ -1095,6 +1097,7 @@ static void midi_send(App *a, const uint8_t *b, int n, int log) { midi_send_at(a
  * built-in voice when that is what the preview plays, else it goes into the machine's MIDI jack like the MIDI panel's own bytes. Clock bytes are not logged. */
 static void midi_in_route(App *a, const MidiMsg *m) {
     a->last_input_ms = SDL_GetTicks();
+    if (a->min_chan && m->b[0] >= 0x80 && m->b[0] < 0xF0 && (m->b[0] & 15) + 1 != a->min_chan) { a->min_filtered++; return; }
     a->min_routed++;
     if (a->inst && a->evq && a->pv_on) { fm1ntt_evq_push(a->evq, m->ts, m->b, m->n); return; }
     if (a->pv && !a->inst && a->pv_on) {
@@ -1648,14 +1651,14 @@ static void theme_load(void) {
 }
 
 /* What the context menu holds on each panel: the panel's own actions, as the same code that a press runs (an action code), or a special one. */
-enum { CX_PANIC = 1, CX_PAUSE, CX_SCALE, CX_SHOT, CX_RESET, CX_ACT = 0x100 };
+enum { CX_PANIC = 1, CX_PAUSE, CX_SCALE, CX_SHOT, CX_RESET, CX_MINCH, CX_ACT = 0x100 };
 typedef struct { int panel; const char *label; int code; } CtxItem;
 static const CtxItem CTX[] = {
     {PANEL_MACHINE, "PANIC: ALL NOTES OFF", CX_PANIC}, {PANEL_MACHINE, "PAUSE / RESUME", CX_PAUSE}, {PANEL_MACHINE, "NEXT SCALE", CX_SCALE},
     {PANEL_FILES, "LOAD THE SELECTED FILE", CX_ACT | A_OK}, {PANEL_FILES, "RESCAN THE FOLDER", CX_ACT | A_X}, {PANEL_FILES, "MARK FOR COMPARE, OR DELETE", CX_ACT | A_Y},
     {PANEL_CPU, "SWITCH CPU", CX_ACT | A_UP},
     {PANEL_MEMORY, "NEXT REGION", CX_ACT | A_RIGHT}, {PANEL_MEMORY, "BACK TO THE TOP", CX_ACT | A_HOME}, {PANEL_MEMORY, "NEXT PAGE", CX_ACT | A_PGDN},
-    {PANEL_MIDI, "PANIC: ALL NOTES OFF", CX_ACT | A_BACK},
+    {PANEL_MIDI, "PANIC: ALL NOTES OFF", CX_ACT | A_BACK}, {PANEL_MIDI, "USB MIDI IN: NEXT CHANNEL FILTER", CX_MINCH},
     {PANEL_SOUND, "RECORD / STOP", CX_ACT | A_OK}, {PANEL_SOUND, "PREVIEW ON / OFF", CX_ACT | A_START}, {PANEL_SOUND, "SOLO ON / OFF", CX_ACT | A_SELECT}, {PANEL_SOUND, "CLEAR PEAKS", CX_ACT | A_Y},
     {PANEL_MONITOR, "SORT", CX_ACT | A_X}, {PANEL_MONITOR, "FREEZE / RESUME", CX_ACT | A_Y}, {PANEL_MONITOR, "NEXT PAGE", CX_ACT | A_PGDN},
     {PANEL_TOOLS, "RUN THE SELECTED TOOL", CX_ACT | A_OK},
@@ -1679,6 +1682,12 @@ static void ctx_run(App *a, int code) {
     else if (code == CX_SCALE) scale_next(a);
     else if (code == CX_SHOT) screenshot(a);
     else if (code == CX_RESET) { if (a->ed_on && a->inst) ed_change(a, 0, 1); }
+    else if (code == CX_MINCH) {
+        a->min_chan = (a->min_chan + 1) % 17;
+        char t[64];
+        if (a->min_chan) snprintf(t, sizeof t, "USB MIDI in: channel %d only", a->min_chan); else snprintf(t, sizeof t, "USB MIDI in: every channel");
+        say(a, 0, "%s", t);
+    }
     else if (code & CX_ACT) act(a, code & 0xFF);
 }
 
@@ -1879,7 +1888,8 @@ static void fill_menu(const App *a, UiState *u) {
 /* ---- the UI state, from the app and the core --------------------------------------------------------------------------- */
 static void fill_ui(App *a, UiState *u, int use_lock) {
     memset(u, 0, sizeof *u);
-    u->midi_in_devs = a->min_on ? a->min.devs : -1; u->midi_in_got = a->min_routed;
+    u->midi_in_devs = a->min_on ? a->min.devs : -1; u->midi_in_got = a->min_routed; u->midi_in_chan = a->min_chan; u->midi_in_filtered = a->min_filtered;
+    if (a->min_on) midi_in_name(&a->min, u->midi_in_name, sizeof u->midi_in_name); else u->midi_in_name[0] = 0;
     u->panel = a->panel;
     fill_menu(a, u);
     if (use_lock) lock(a);
@@ -1991,7 +2001,8 @@ static void fill_ui(App *a, UiState *u, int use_lock) {
         memcpy(p->pad, a->padn, sizeof p->pad);
         p->jit_blocks = p->jit_given_up = MON_NA;
         if (loaded_now && u->jit) { char js[400]; if (use_lock) lock(a); size_t jn = fm1ntt_jit_report(a->m, js, sizeof js); if (use_lock) unlock(a); if (!jn || !mon_parse_jit(js, &p->jit_blocks, &p->jit_given_up)) p->jit_blocks = p->jit_given_up = MON_NA; }
-        if (u->midi_queued) snprintf(p->midi, sizeof p->midi, "SENT %llu DROP %llu", (unsigned long long)u->midi_queued, (unsigned long long)u->midi_dropped);
+        if (u->midi_in_name[0]) snprintf(p->midi, sizeof p->midi, "IN %.23s", u->midi_in_name);
+        else if (u->midi_queued) snprintf(p->midi, sizeof p->midi, "SENT %llu DROP %llu", (unsigned long long)u->midi_queued, (unsigned long long)u->midi_dropped);
         for (int k = 0; k < 3; k++) snprintf(p->hot[k], sizeof p->hot[k], "%s", a->toast.hist[k]);
         if (loaded_now) { size_t kb = 0; for (int rgn = 0; rgn < 3; rgn++) { uint32_t b32; size_t sz = 0; fm1ntt_region(a->m, rgn, &b32, &sz); kb += sz / 1024; } p->emu_kb = (int)kb; }
         u->rain_on = a->rain_on;
@@ -4002,7 +4013,7 @@ static int selftest(void) {
         /* the context menu: L2 + R2, the panel's own items and a screenshot; nothing pressed before the chord acts; B closes; L1 or R1 too is reserved */
         p.panel = PANEL_MIDI; p.midi_chan = 5;
         PD(PAD_L2); PD(PAD_R2); CHECK(p.menu_kind == MK_CTX && p.midi_chan == 5); PU(PAD_R2); PU(PAD_L2); CHECK(p.midi_chan == 5);
-        fill_menu(&p, u); CHECK(u->menu_n == 2 && !strcmp(u->menu_title, "MIDI") && !strcmp(u->menu_label[1], "SAVE A SCREENSHOT"));
+        fill_menu(&p, u); CHECK(u->menu_n == 3 && !strcmp(u->menu_title, "MIDI") && !strcmp(u->menu_label[1], "USB MIDI IN: NEXT CHANNEL FILTER") && !strcmp(u->menu_label[2], "SAVE A SCREENSHOT"));
         TAP(0); CHECK(p.menu_kind == MK_NONE);
         PD(PAD_L1); PD(PAD_L2); PD(PAD_R2); CHECK(p.menu_kind == MK_NONE); PU(PAD_R2); PU(PAD_L2); PU(PAD_L1);
         TAP(PAD_L2); TAP(PAD_R2); CHECK(p.midi_chan == 5);                                  /* L2 and R2 are the system's: a panel has no use for them */
@@ -4474,6 +4485,7 @@ static int selftest(void) {
                 CHECK(ng == 4 && mi.devs == 1 && mi.dropped == 0);
                 CHECK(ng == 4 && got[0].n == 3 && got[0].b[0] == 0x90 && got[0].b[1] == 60 && got[1].b[1] == 62 && got[1].b[2] == 90 && got[2].n == 1 && got[2].b[0] == 0xF8 && got[3].b[0] == 0x80 && got[3].b[2] == 0);
                 CHECK(ng == 4 && got[1].ts >= got[0].ts && got[3].ts >= got[2].ts && now_us() - got[3].ts < 5000000);
+                { char nm[48]; midi_in_name(&mi, nm, sizeof nm); CHECK(!strcmp(nm, "MIDIC9D0") || is_dir("/proc/asound")); }   /* the device's name for the panels (the card's id where /proc/asound has one) */
                 midi_in_stop(&mi);
                 close(wfd);
             } else CHECK(0);
@@ -4567,6 +4579,14 @@ static int selftest(void) {
                     a.pv_on = 1; a.last_input_ms = 0;
                     midi_in_route(&a, &mm);
                     CHECK(fm1ntt_evq_len(a.evq) == 2 && a.min_routed == 1 && a.last_input_ms != 0);
+                    /* the channel filter (MIDI panel's context menu): channel 2 only drops a channel 1 note and keeps channel 2's and a clock byte; round to ALL */
+                    a.panel = PANEL_MIDI; ctx_run(&a, CX_MINCH); ctx_run(&a, CX_MINCH); CHECK(a.min_chan == 2);
+                    MidiMsg c1 = {.ts = now_us(), .n = 3, .b = {0x90, 65, 100}}, c2 = {.ts = now_us(), .n = 3, .b = {0x91, 66, 100}}, clk = {.ts = now_us(), .n = 1, .b = {0xF8}};
+                    midi_in_route(&a, &c1); CHECK(fm1ntt_evq_len(a.evq) == 2 && a.min_filtered == 1);
+                    midi_in_route(&a, &c2); midi_in_route(&a, &clk); CHECK(fm1ntt_evq_len(a.evq) == 4 && a.min_filtered == 1);
+                    for (int k = 0; k < 15; k++) ctx_run(&a, CX_MINCH);
+                    CHECK(a.min_chan == 0 && strstr(a.msg, "every channel"));
+                    a.panel = PANEL_SOUND;
                 }
                 fm1ntt_evq_free(a.evq); a.evq = NULL;
                 CHECK(inst_load(&a, "/nonexistent/none.fm1i") != 0 && a.inst != NULL && a.msg_style == 2);   /* a bad load keeps the instrument and says why */
