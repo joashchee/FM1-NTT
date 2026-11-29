@@ -51,6 +51,9 @@ typedef struct Rec {
     int firmware_raw;
     R3Power pw;                         /* the power window of the phase running (r3i6nos rule 14): the tour, then the mux */
     int pw_on;
+    Toast hp;                           /* the hot-plug events (host/toast.h): read every frame, never drawn into the recording */
+    int hp_failed;                      /* a failure came: the tour stops (r3i6nos docs/DEMO-RECORDINGS.md, "A hot-plug failure stops it") */
+    char hp_fail[4][TOAST_TEXT];
 } Rec;
 
 /* ---- the lock and the status files (r3i6nos's /run/loveos/demo) ------------------------------------------------------------- */
@@ -190,12 +193,22 @@ static void rec_frame(Rec *r, int draw_ui) {
     if (r->ff && fwrite(r->canvas, 4, (size_t)PX_W * PX_H, r->ff) != (size_t)PX_W * PX_H) { r->tour_failed = 1; pclose(r->ff); r->ff = NULL; }
     r->frames++;
     if (r->pw_on) r3_power_sample(&r->pw);      /* the battery's draw, at most once a second (it ignores sooner calls); reads no app state */
+    toast_poll(&r->hp, SDL_GetTicks());          /* hot-plug: a failure stops the tour; a plain change is ignored; nothing is drawn */
+    for (int guard = 0; guard < TOAST_Q * 2 && (r->hp.has || r->hp.n); guard++) {
+        if (r->hp.has && r->hp.cur.error) {
+            if (r->hp_failed < 4) snprintf(r->hp_fail[r->hp_failed], sizeof r->hp_fail[0], "%s", r->hp.cur.text);
+            if (r->hp_failed < 99) r->hp_failed++;
+        }
+        r->hp.has = 0; r->hp.until = 0;
+        toast_show_next(&r->hp, 0);
+    }
     if (r->on_progress) {                 /* every frame: on a slow unit a frame takes long, and the cancel hold must be seen within one */
         int pct = r->expected > 0 ? r->frames * 100 / r->expected : 0;
         if (r->on_progress(r, pct > 99 ? 99 : pct, "recording", r->ud) || g_cancel) r->cancelled = 1;
     }
 }
-static void rec_hold(Rec *r, int n, int draw_ui) { for (int i = 0; i < n && !r->cancelled && !r->tour_failed; i++) rec_frame(r, draw_ui); }
+static int rec_stopped(const Rec *r) { return r->cancelled || r->tour_failed || r->hp_failed; }
+static void rec_hold(Rec *r, int n, int draw_ui) { for (int i = 0; i < n && !rec_stopped(r); i++) rec_frame(r, draw_ui); }
 
 static void rec_event(Rec *r, SDL_Event *e) { dispatch(&r->app, e); }
 static void rec_joy(Rec *r, int button, int down) {
@@ -219,13 +232,13 @@ static void rec_key(Rec *r, SDL_Keycode k, int hold) {
 static double rec_time(const Rec *r) { return (double)r->frames / DEMO_FPS; }
 
 static void rec_shot(Rec *r, const char *name) {
-    if (r->cancelled || r->tour_failed) return;
+    if (rec_stopped(r)) return;
     char p[420];
     snprintf(p, sizeof p, "%s/%02d-%s.png", r->dir, ++r->shots, name);
     if (png_write(p, r->canvas, PX_W, PX_H) != 0) r3_report_line(&r->log, R3_FAIL, "screenshot", "could not write %02d-%s.png", r->shots, name);
 }
 static void rec_cap(Rec *r, int hero, const char *text) {
-    if (r->cancelled || r->tour_failed) return;            /* a cancelled tour runs its remaining steps with no frames: they did not happen, so the log does not say they did */
+    if (rec_stopped(r)) return;            /* a cancelled tour runs its remaining steps with no frames: they did not happen, so the log does not say they did */
     r->seen |= 1u << hero;
     r3_report_line(&r->log, R3_INFO, HEROES[hero].id, "t=%.1fs %s", rec_time(r), text);
 }
@@ -242,7 +255,7 @@ static void tour(Rec *r) {
     App *a = &r->app;
     char what[96];
     /* the app's own splash, as it starts: the video opens on it */
-    for (int i = 0; i < 60 && !r->cancelled; i++) {
+    for (int i = 0; i < 60 && !rec_stopped(r); i++) {
         draw_splash(r->canvas, i < 30 ? "STARTING" : "READY", 20 + i * 80 / 59);
         rec_frame(r, 0);
         if (i == 59) rec_shot(r, "splash");
@@ -264,7 +277,7 @@ static void tour(Rec *r) {
         rec_place(r, PANEL_MACHINE, MODE_STANDARD);
         rec_cap(r, 0, "Fn turns the carousel through every panel");
         rec_hold(r, 30, 1);
-        for (int i = 1; i < PANEL_COUNT && !r->cancelled; i++) {
+        for (int i = 1; i < PANEL_COUNT && !rec_stopped(r); i++) {
             rec_press(r, PAD_FN, 6);                                         /* Fn */
             rec_hold(r, 30, 1);
             snprintf(what, sizeof what, "carousel-%s", PX_PANEL_NAMES[a->panel]);
@@ -337,7 +350,7 @@ static void tour(Rec *r) {
             rec_place(r, PANEL_MACHINE, MODE_STANDARD);
             rec_cap(r, 4, "play the FM-1: keys, a button and an encoder");
             static const char notes[] = "zxcvbnm";
-            for (unsigned i = 0; i < sizeof notes - 1 && !r->cancelled; i++) rec_key(r, (SDL_Keycode)notes[i], 12);
+            for (unsigned i = 0; i < sizeof notes - 1 && !rec_stopped(r); i++) rec_key(r, (SDL_Keycode)notes[i], 12);
             rec_press(r, 1, 10);                                             /* A: PLAY */
             rec_press(r, 11, 4); rec_press(r, 11, 4);                        /* SELECT clockwise */
             rec_hold(r, 60, 1);
@@ -348,7 +361,7 @@ static void tour(Rec *r) {
     rec_place(r, PANEL_MACHINE, MODE_STANDARD);
     rec_hold(r, 30, 1);
     rec_shot(r, "end");
-    for (int i = 0; i < 30 && !r->cancelled; i++) { draw_splash(r->canvas, "DONE", 100); rec_frame(r, 0); }
+    for (int i = 0; i < 30 && !rec_stopped(r); i++) { draw_splash(r->canvas, "DONE", 100); rec_frame(r, 0); }
 }
 
 /* ---- running it -------------------------------------------------------------------------------------------------------------- */
@@ -455,6 +468,7 @@ static int rec_demo_run(unsigned mask, const char *firmware, int firmware_raw, i
     int saved_bind[PANEL_COUNT][NSLOT];                          /* the tour presses buttons by their default roles: the person's own Keymap is put aside for it */
     memcpy(saved_bind, g_bind, sizeof saved_bind);
     keymap_reset_all();
+    toast_init(&r->hp, "/run/r3i6nos-hotplug/events", SDL_GetTicks());   /* what happened before the run is history */
     r3_power_begin(&r->pw); r->pw_on = 1;     /* phase 1: the tour, with the video encoding beside it (ffmpeg's share is in the system lines) */
     tour(r);
     r->pw_on = 0;
@@ -482,6 +496,7 @@ static int rec_demo_run(unsigned mask, const char *firmware, int firmware_raw, i
     int mp4_ok = 0;
     if (r->cancelled) r3_report_line(&r->log, R3_FAIL, "cancelled", "the tour was cancelled at %.1f s: the files so far are kept", rec_time(r));
     else if (r->tour_failed) r3_report_line(&r->log, R3_FAIL, "tour", "recording failed (out of memory or the video pipe closed)");
+    for (int i = 0; i < r->hp_failed && i < 4; i++) r3_report_line(&r->log, R3_FAIL, "hotplug failure", "%s: the tour stopped at %.1f s (the files so far are kept, no video)", r->hp_fail[i], rec_time(r));
     r3_report_section(&r->log, "files");
     r3_report_line(&r->log, r->shots > 0 ? R3_PASS : R3_FAIL, "screenshots", "%d PNG files, 640 x 480", r->shots);
     r3_report_line(&r->log, wav_ok ? R3_PASS : R3_FAIL, "audio", "%.1f s of 16-bit stereo at %d Hz in %s%s", (double)r->pcm_n / 2 / FM1_SAMPLE_RATE, FM1_SAMPLE_RATE, strrchr(wavp, '/') + 1,
@@ -490,6 +505,7 @@ static int rec_demo_run(unsigned mask, const char *firmware, int firmware_raw, i
     else if (!have_ffmpeg) r3_report_line(&r->log, R3_FAIL, "video", "no ffmpeg in /usr/bin or on PATH: the screenshots and the sound are kept; run the same command on a computer with ffmpeg to make the video (the tour is deterministic)");
     else if (!vtmp[0]) r3_report_line(&r->log, R3_FAIL, "video", "could not start ffmpeg");
     else if (r->cancelled) r3_report_line(&r->log, R3_INFO, "video", "not made: the run was cancelled (the screenshots and the sound so far are kept)");
+    else if (r->hp_failed) r3_report_line(&r->log, R3_INFO, "video", "not made: a hot-plug failure stopped the tour");
     else if (!ff_ok || r->tour_failed) r3_report_line(&r->log, R3_FAIL, "video", "ffmpeg did not finish (see %s/ffmpeg.log)", r->work);
     else {
         char cmd[1300];
@@ -504,13 +520,13 @@ static int rec_demo_run(unsigned mask, const char *firmware, int firmware_raw, i
     r3_report_section(&r->log, "timing");
     r3_report_line(&r->log, rec_time(r) <= 90.0 ? R3_PASS : R3_FAIL, "length", "%.1f s of video (goal at most 90 s), %d frames (expected %d)", rec_time(r), r->frames, r->expected);
     r3_report_line(&r->log, R3_INFO, "recording", "%.1f s to record (not real time: the tour steps its own clock)", rec_ms / 1000.0);
-    if (!r->cancelled && !r->tour_failed) r3_report_line(&r->log, r->frames == r->expected ? R3_PASS : R3_INFO, "frames", "%d recorded, %d expected by the table in host/demo.h", r->frames, r->expected);
+    if (!rec_stopped(r)) r3_report_line(&r->log, r->frames == r->expected ? R3_PASS : R3_INFO, "frames", "%d recorded, %d expected by the table in host/demo.h", r->frames, r->expected);
     int unseen = 0;
     for (int i = 0; i < NHERO; i++) if ((r->mask >> i & 1) && !(r->seen >> i & 1)) { unseen++; r3_report_line(&r->log, R3_FAIL, HEROES[i].id, "no step of the tour named this hero feature"); }
     (void)unseen;
     if (logok) r3_report_close(&r->log);
 
-    int rc = (r->cancelled || r->tour_failed) ? -1 : 0;
+    int rc = (r->cancelled || r->tour_failed || r->hp_failed) ? -1 : 0;
     snprintf(result, rn, rc == 0 ? "Rec demo done: Demo/ has %d screenshots, %.0f s%s" : "Rec demo stopped: see Demo/rec-demo.txt", r->shots, (double)r->frames / DEMO_FPS, mp4_ok ? ", and the video" : "");
     if (r->on_progress) r->on_progress(r, 100, "done", r->ud);
     char done[32];

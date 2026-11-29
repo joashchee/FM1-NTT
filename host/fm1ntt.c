@@ -3271,6 +3271,14 @@ static int mon_selftest(const char *root, App *app) {
  * benchmark's addition loop, interpreted (an M1 manages about 210 million; before workload 4 the measure was the old nop "loop", which ran through RAM a step at a
  * time: 25 to 35 million natively, a few under qemu-user, and a threshold of 15) the self-test is light.
  * $FM1NTT_SELFTEST_LIGHT=1 forces light, $FM1NTT_SELFTEST_FULL=1 forces everything. */
+/* The self-test's Rec demo progress hook: a plain hot-plug change at frame 20, a failure at frame 60 (appended to the events file the demo reads). */
+static const char *g_hp_test_path;
+static int hp_test_progress(Rec *r, int pct, const char *doing, void *ud) {
+    (void)pct; (void)doing; (void)ud;
+    const char *line = r->frames == 20 ? "200\tinfo\tHeadphones connected\n" : r->frames == 60 ? "300\terror\tCard removed while in use\n" : NULL;
+    if (line && g_hp_test_path) { FILE *f = fopen(g_hp_test_path, "a"); if (f) { fputs(line, f); fclose(f); } }
+    return 0;
+}
 static double emu_speed_ips(void) {
     fm1ntt_machine *m = fm1ntt_new();
     static uint8_t img[1 << 16];
@@ -4978,6 +4986,22 @@ static int selftest(void) {
         lb = read_file(lp, &ln, w9, sizeof w9);
         if (lb) { char *txt = malloc(ln + 1); memcpy(txt, lb, ln); txt[ln] = 0; CHECK(strstr(txt, "SKIP firmware:") != NULL); free(txt); }
         free(lb);
+        {   /* a hot-plug failure stops the tour (a plain change does not), the log says so, no video; nothing is drawn into the recording */
+            char hp[400]; snprintf(hp, sizeof hp, "%s/hotplug-events", root);
+            { const char *old = "100\terror\tOld failure before the run\n"; write_atomic(hp, old, strlen(old)); }
+            setenv("FM1NTT_HOTPLUG", hp, 1);
+            g_hp_test_path = hp;
+            setenv("FM1NTT_DIR", dirs[0], 1);
+            CHECK(rec_demo_run(1u << 1, NULL, 0, 0, hp_test_progress, NULL, res, sizeof res) == -1);
+            lb = read_file(lp, &ln, w9, sizeof w9);
+            if (lb) {
+                char *txt = malloc(ln + 1); memcpy(txt, lb, ln); txt[ln] = 0;
+                CHECK(strstr(txt, "FAIL hotplug failure: Card removed while in use: the tour stopped at ") && !strstr(txt, "Old failure") && !strstr(txt, "Headphones") && !strstr(txt, "PASS frames:"));
+                free(txt);
+            } else CHECK(0);
+            free(lb);
+            unsetenv("FM1NTT_HOTPLUG"); unlink(hp); g_hp_test_path = NULL;
+        }
         g_demo_budget = 0;
         setenv("FM1NTT_DIR", root, 1);
         unsetenv("R3I6NOS_RUN");

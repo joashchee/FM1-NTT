@@ -52,7 +52,7 @@ is `docs/HARDWARE.md`; the decisions are `docs/ARCHITECTURE.md`; the licence lin
    writer vendored at `host/vendor/r3i6nos_report.h`, with `# NEEDS:` setup lines, progress files and the `== power ==` section), a **Rec demo**
    (`--rec-demo`, TOOLS > Rec demo -> `/roms/FM1-NTT/Demo/`: a checklist of hero features, the lock and status files in `/run/loveos/demo/`,
    Select+Start held to cancel, deterministic PNGs, WAV and mp4 opening on the splash with the version line, `rec-demo.txt`), a local build
-   script (`r36s/build-deb.sh`, still to be in r3i6nos's `scripts/ports.conf`), the splash, and the power section. **Hot-plug toast** (`host/toast.h`) is built; not done: Rec demo polling it and stopping on a failure. **Keep the hero list in `README.md` and `HEROES` in `host/demo.h` in step**: a new hero feature gets a step in the tour that works
+   script (`r36s/build-deb.sh`, still to be in r3i6nos's `scripts/ports.conf`), the splash, and the power section. **Hot-plug toast** (`host/toast.h`) is built, and Rec demo polls it and stops on a failure. **Keep the hero list in `README.md` and `HEROES` in `host/demo.h` in step**: a new hero feature gets a step in the tour that works
    alone (it starts from `rec_place`), a row in the checklist and a frame count in `DEMO_FRAMES_FEATURE` (the self-test fails when the table
    is out of date), and the two recordings must stay byte-identical. The `firmware` hero feature is shown
    with a real firmware (the one given, else the one loaded, else the bundled UNTRUE STEP); with none at all it is SKIPped and the log says so.
