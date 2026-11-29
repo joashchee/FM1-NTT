@@ -68,10 +68,12 @@ struct Opts {
     cpu1_survives: bool,
     /// core 1's RAM loads misread with this probability, from this seed (`None`: a good unit)
     flaky_core1: Option<(f64, u64)>,
+    /// the vendored core's loop skip is off (`set_loop_skip`): only for workloads that measure dispatch
+    no_loop_skip: bool,
 }
 
 impl Opts {
-    const DEFAULT: Opts = Opts { flash_part: FlashPart::P25q80, cpu1_survives: false, flaky_core1: None };
+    const DEFAULT: Opts = Opts { flash_part: FlashPart::P25q80, cpu1_survives: false, flaky_core1: None, no_loop_skip: false };
 }
 
 pub struct Machine {
@@ -105,6 +107,9 @@ impl Machine {
         soc.set_flash_part(opts.flash_part);
         soc.cpu1_survives = opts.cpu1_survives;
         soc.flaky_core1 = opts.flaky_core1.map(|(rate, seed)| fm1_soc::flaky::FlakyCore1::new(rate, seed));
+        if opts.no_loop_skip {
+            soc.loop_skip.enabled = false;
+        }
         let mut cpu = Cpu::new(boot.entry);
         cpu.user = true; // the SPL hands cpu0 over in user mode
         let params = RAM_BASE + 0x7fc00;
@@ -339,6 +344,13 @@ impl Machine {
     /// Core 1's RAM loads so far and how many of them misread, when it is flaky.
     pub fn flaky_core1_stats(&self) -> Option<(u64, u64)> {
         self.soc.flaky_core1.as_ref().map(|f| (f.loads, f.misreads))
+    }
+
+    /// The vendored core's loop skip (on by default): a polling loop whose rounds change nothing is found by a probe and its rounds skipped to the next event, the
+    /// same state after the same number of instructions either way. A benchmark of dispatch speed turns it off, or a pure loop takes no time at all. Kept across `reset`.
+    pub fn set_loop_skip(&mut self, on: bool) {
+        self.opts.no_loop_skip = !on;
+        self.soc.loop_skip.enabled = on;
     }
 
     /// The three JEDEC bytes the emulated flash answers to command 9F with now (manufacturer, type, capacity).

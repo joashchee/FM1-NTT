@@ -4,6 +4,7 @@ Add a bullet whenever a change lands. Newest first.
 
 ## Unreleased
 
+- 2026-11-29 (core, host, docs): **benchmark workload 4: the nop loop is a loop.** Its `goto` went to the top of RAM, so the benchmark timed ~800 zero words stepped through RAM a round, and the JIT seemed not to engage; the goto now goes back to the entry, the loops run with the core's loop skip off (`Machine::set_loop_skip`, `fm1ntt_loop_skip`), and an addition loop joins it (`core.add.*`, `fm1ntt_bench_add_image`). M1: add loop 217 Minsn/s interpreted, 2,262 with the JIT. Not comparable with workloads 1 to 3. `core/examples/jitnop.rs` prints the JIT's counters.
 - 2026-11-29 (host): **FILES lists each firmware's saved settings** (`saves/<sha256>.flash`, marked K; A says what they are, Y forgets them after a question, without a power cycle), and **a legend line** names R, S, K and the 1 and 2 compare marks. **About lists the pad's and the keyboard's keys**, and **the font gained the backquote** (the Keymap's "` KEY" row drew '?'); the self-test checks both pages' characters all have glyphs.
 - 2026-11-23 (checks): **the C host's self-test passes under ASan and UBSan** (gcc, Debian 12 arm64 under Docker, the light run): no report.
 - 2026-11-23 (core example): **`bufcost` can hold a chord** (`bufcost FW jit 512 chord`); with four keys held the cost per buffer is still even on all 15 firmwares (p99 1.1 to 1.4x the mean; the stock firmware 1.93x), so even pacing stays unneeded.

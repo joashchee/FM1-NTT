@@ -177,6 +177,15 @@ pub unsafe extern "C" fn fm1ntt_jit(h: *mut Handle, on: c_int) {
     with(h, (), |m| m.set_jit(on != 0));
 }
 
+/// The vendored core's loop skip, on by default: a benchmark of dispatch speed turns it off (`Machine::set_loop_skip`). Kept across a reset.
+///
+/// # Safety
+/// `h` is live or null.
+#[no_mangle]
+pub unsafe extern "C" fn fm1ntt_loop_skip(h: *mut Handle, on: c_int) {
+    with(h, (), |m| m.set_loop_skip(on != 0));
+}
+
 /// Main-loop pacing 0 (off, exact) to 3: slows the firmware's main loop, not its interrupts, to leave a slow host time. Off by default.
 ///
 /// # Safety
@@ -494,7 +503,21 @@ pub unsafe extern "C" fn fm1ntt_jit_report(h: *mut Handle, out: *mut u8, cap: us
 /// `out` has room for `cap` bytes.
 #[no_mangle]
 pub unsafe extern "C" fn fm1ntt_bench_image(out: *mut u8, cap: usize) -> usize {
-    let img = crate::bench::nop_loop_image();
+    copy_image(crate::bench::nop_loop_image(), out, cap)
+}
+
+/// The second benchmark workload (four register additions and a goto: `bench.rs`) into `out`; returns its size, 0 if `cap` is too small.
+///
+/// # Safety
+/// `out` has room for `cap` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn fm1ntt_bench_add_image(out: *mut u8, cap: usize) -> usize {
+    copy_image(crate::bench::add_loop_image(), out, cap)
+}
+
+/// # Safety
+/// `out` has room for `cap` bytes.
+unsafe fn copy_image(img: Vec<u8>, out: *mut u8, cap: usize) -> usize {
     if out.is_null() || cap < img.len() {
         return 0;
     }

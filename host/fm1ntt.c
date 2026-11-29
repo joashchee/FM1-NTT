@@ -3243,14 +3243,17 @@ static int mon_selftest(const char *root, App *app) {
 }
 
 /* How fast is this CPU at the emulator? The self-test's real showcase runs, workers and demo playback take about a minute natively and many minutes under qemu-user (CI's arm64
- * package job, an x86_64 runner whose container says `uname -m` aarch64, so the architecture cannot tell): below 15 million emulated instructions a second (a Mac and native arm64 Linux manage 25 to 35 million; qemu-user a few) the self-test is light.
+ * package job, an x86_64 runner whose container says `uname -m` aarch64, so the architecture cannot tell): below 100 million emulated instructions a second on the
+ * benchmark's addition loop, interpreted (an M1 manages about 210 million; before workload 4 the measure was the old nop "loop", which ran through RAM a step at a
+ * time: 25 to 35 million natively, a few under qemu-user, and a threshold of 15) the self-test is light.
  * $FM1NTT_SELFTEST_LIGHT=1 forces light, $FM1NTT_SELFTEST_FULL=1 forces everything. */
 static double emu_speed_ips(void) {
     fm1ntt_machine *m = fm1ntt_new();
     static uint8_t img[1 << 16];
     static int16_t buf[1024];
-    size_t n = fm1ntt_bench_image(img, sizeof img);
+    size_t n = fm1ntt_bench_add_image(img, sizeof img);           /* the addition loop, interpreted, the loop skip off (benchmark workload 4) */
     if (!m || !n || fm1ntt_load_raw(m, img, n, FM1_ENTRY_FELUCCA) != 0) { if (m) fm1ntt_free(m); return 1e12; }
+    fm1ntt_loop_skip(m, 0);
     double t0 = mon_now_ms();
     while (mon_now_ms() - t0 < 300.0) fm1ntt_render(m, buf, 512, 2000000);
     double dt = mon_now_ms() - t0;
@@ -3264,7 +3267,7 @@ static int selftest_light(void) {
     if (v < 0) {
         if (getenv("FM1NTT_SELFTEST_FULL")) v = 0;
         else if (getenv("FM1NTT_SELFTEST_LIGHT")) v = 1;
-        else { double ips = emu_speed_ips(); v = ips < 15e6; fprintf(stderr, "  selftest: the emulator runs %.0f million instructions a second here: %s\n", ips / 1e6, v ? "light run" : "full run"); }
+        else { double ips = emu_speed_ips(); v = ips < 100e6; fprintf(stderr, "  selftest: the emulator runs %.0f million instructions a second here: %s\n", ips / 1e6, v ? "light run" : "full run"); }
     }
     return v;
 }
@@ -4770,8 +4773,8 @@ static int selftest(void) {
         if (bt) {
             char *txt = malloc(bn + 1);
             memcpy(txt, bt, bn); txt[bn] = 0;
-            CHECK(strstr(txt, "# fm1ntt benchmark\nformat: 1\n") == txt && strstr(txt, "\nworkload: 3\n") && strstr(txt, "\nplatform: ") && strstr(txt, "\ncpu: ") && strstr(txt, "\n== results ==\n"));
-            CHECK(strstr(txt, "\nBENCH core.nop.interp: ") && strstr(txt, "\nBENCH core.boot: ") && strstr(txt, "\nBENCH core.reset: ") && strstr(txt, "\nBENCH mem.read: ") &&
+            CHECK(strstr(txt, "# fm1ntt benchmark\nformat: 1\n") == txt && strstr(txt, "\nworkload: 4\n") && strstr(txt, "\nplatform: ") && strstr(txt, "\ncpu: ") && strstr(txt, "\n== results ==\n"));
+            CHECK(strstr(txt, "\nBENCH core.nop.interp: ") && strstr(txt, "\nBENCH core.add.interp: ") && strstr(txt, "\nBENCH core.add.interp.xrt: ") && strstr(txt, "\nBENCH core.boot: ") && strstr(txt, "\nBENCH core.reset: ") && strstr(txt, "\nBENCH mem.read: ") &&
                   strstr(txt, "\nBENCH screen.draw.standard: ") && strstr(txt, "\nBENCH screen.draw.zoomed: ") && strstr(txt, "\nBENCH io.flash.write: ") && strstr(txt, "\nBENCH io.flash.read: "));
             CHECK(strstr(txt, "\nBENCH sound.fm6.voices1.load: ") && strstr(txt, "\nBENCH sound.fm6.voices6.load: ") && strstr(txt, "\nBENCH sound.fm6.voices12.load: "));
             CHECK(strstr(txt, "\nend\n") && !strcmp(strstr(txt, "\nend\n"), "\nend\n"));

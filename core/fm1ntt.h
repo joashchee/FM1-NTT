@@ -64,6 +64,8 @@ void fm1ntt_jit_profile(fm1ntt_machine *m, int on);                             
 size_t fm1ntt_jit_report(fm1ntt_machine *m, char *out, size_t cap);                         /* one line of JSON about the JIT; its length, 0 if cap is too small */
 const char *fm1ntt_board(fm1ntt_machine *m);                                                /* "Fm1", "Smk37", "" for a raw image */
 size_t fm1ntt_bench_image(uint8_t *out, size_t cap);                                       /* the benchmark workload: load it with fm1ntt_load_raw at FM1_ENTRY_FELUCCA */
+size_t fm1ntt_bench_add_image(uint8_t *out, size_t cap);                                   /* the second workload (register additions), loaded the same way */
+void fm1ntt_loop_skip(fm1ntt_machine *m, int on);                                           /* the core's loop skip, on by default: off for the benchmark loops (a pure loop is skipped outright) */
 uint32_t fm1ntt_bench_version(void);                                                        /* bump = reports are not comparable */
 int fm1ntt_jit_available(void);                                                            /* 1 when the build's CPU supports the native JIT */
 uint32_t fm1ntt_clock_mhz(void);                                                            /* 240: instructions a second real time needs */

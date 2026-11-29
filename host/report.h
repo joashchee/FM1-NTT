@@ -98,11 +98,13 @@ static void platform_id(char *out, size_t n) {
 typedef struct { double ips, xrt, wall_ms; uint64_t insns; } Speed;
 
 /* The nop loop flat out for `seconds`: instructions a second and times the emulated clock. 0 when the machine will not boot. */
-static int speed_nop(int jit, double seconds, Speed *out) {
+/* `add`: the addition loop instead of the nop loop. The loop skip is off: the nop loop changes nothing, so the core would skip its rounds outright. */
+static int speed_loop(int add, int jit, double seconds, Speed *out) {
     uint8_t img[0x400];
-    size_t n = fm1ntt_bench_image(img, sizeof img);
+    size_t n = add ? fm1ntt_bench_add_image(img, sizeof img) : fm1ntt_bench_image(img, sizeof img);
     fm1ntt_machine *m = fm1ntt_new();
     if (!n || !m || fm1ntt_load_raw(m, img, n, FM1_ENTRY_FELUCCA) != 0) { fm1ntt_free(m); return 0; }
+    fm1ntt_loop_skip(m, 0);
     fm1ntt_jit(m, jit);
     int16_t pcm[128];
     Fm1Cpu c;
@@ -355,20 +357,26 @@ static int bench_run(App *a, double seconds, const char *fw, int fw_raw, char *r
     if (a) a->paused = 1;                                /* the app's own emulation would steal the core */
     double v[BENCH_RUNS];
     Speed sp;
-    report_progress("core: the nop loop, interpreter", 1, steps, b.path);
-    for (int i = 0; i < BENCH_RUNS; i++) { v[i] = speed_nop(0, seconds, &sp) ? sp.ips / 1e6 : 0; }
-    bench_line(&b, "core.nop.interp", v, "Minsn/s", 1);
     double xv[BENCH_RUNS];
-    for (int i = 0; i < BENCH_RUNS; i++) xv[i] = v[i] * 1e6 / ((double)fm1ntt_clock_mhz() * 1e6);
-    bench_line(&b, "core.nop.interp.xrt", xv, "x-real-time", 1);
-    if (fm1ntt_jit_available()) {
-        report_progress("core: the nop loop, native JIT", 2, steps, b.path);
-        bench_note(&b, "# trying the native JIT (the flag is set; the vendored core decides per block, and a result equal to the interpreter means it did not engage on this loop): if this is the last line, the process crashed in it\n%s", "");
-        for (int i = 0; i < BENCH_RUNS; i++) { v[i] = speed_nop(1, seconds, &sp) ? sp.ips / 1e6 : 0; }
-        bench_line(&b, "core.nop.jit", v, "Minsn/s", 1);
+    static const char *const LOOP[2] = {"nop", "add"};
+    for (int w = 0; w < 2; w++) {                        /* the nop loop, then the addition loop (workload 4) */
+        char id[48], doing[64];
+        snprintf(doing, sizeof doing, "core: the %s loop, interpreter", LOOP[w]);
+        report_progress(doing, 1, steps, b.path);
+        for (int i = 0; i < BENCH_RUNS; i++) { v[i] = speed_loop(w, 0, seconds, &sp) ? sp.ips / 1e6 : 0; }
+        snprintf(id, sizeof id, "core.%s.interp", LOOP[w]); bench_line(&b, id, v, "Minsn/s", 1);
         for (int i = 0; i < BENCH_RUNS; i++) xv[i] = v[i] * 1e6 / ((double)fm1ntt_clock_mhz() * 1e6);
-        bench_line(&b, "core.nop.jit.xrt", xv, "x-real-time", 1);
-    } else bench_note(&b, "SKIP core.nop.jit: this CPU is not one the native JIT supports%s\n", "");
+        snprintf(id, sizeof id, "core.%s.interp.xrt", LOOP[w]); bench_line(&b, id, xv, "x-real-time", 1);
+        if (fm1ntt_jit_available()) {
+            snprintf(doing, sizeof doing, "core: the %s loop, native JIT", LOOP[w]);
+            report_progress(doing, 2, steps, b.path);
+            bench_note(&b, "# trying the native JIT on the %s loop: if this is the last line, the process crashed in it\n", LOOP[w]);
+            for (int i = 0; i < BENCH_RUNS; i++) { v[i] = speed_loop(w, 1, seconds, &sp) ? sp.ips / 1e6 : 0; }
+            snprintf(id, sizeof id, "core.%s.jit", LOOP[w]); bench_line(&b, id, v, "Minsn/s", 1);
+            for (int i = 0; i < BENCH_RUNS; i++) xv[i] = v[i] * 1e6 / ((double)fm1ntt_clock_mhz() * 1e6);
+            snprintf(id, sizeof id, "core.%s.jit.xrt", LOOP[w]); bench_line(&b, id, xv, "x-real-time", 1);
+        } else bench_note(&b, "SKIP core.%s.jit: this CPU is not one the native JIT supports\n", LOOP[w]);
+    }
 
     /* boot and reset: a machine from a raw image, and back to power-on */
     report_progress("core: boot and reset", 3, steps, b.path);
@@ -598,14 +606,19 @@ static int device_report(App *a, const char *how, const char *fw, int fw_raw, ch
         Speed sp;
         /* the nop loop is a ceiling for dispatch speed, not a goal: a real firmware idles most of the time (the core skips idle) and is also slower
          * per instruction, so a gate here would pass or fail for the wrong reason. The goal is the firmware's own run, below. */
-        if (speed_nop(0, secs, &sp)) r3_report_line(&r, R3_INFO, "nop loop, interpreter", "%.1f Minsn/s = %.2fx real time at the emulated %u MHz (a synthetic ceiling, no goal: compare with other platforms' benchmark reports)", sp.ips / 1e6, sp.xrt, (unsigned)fm1ntt_clock_mhz());
-        else r3_report_line(&r, R3_FAIL, "nop loop, interpreter", "the workload did not run");
-        if (fm1ntt_jit_available()) {
-            r3_report_line(&r, R3_INFO, "native jit", "trying it: if the report ends here, the process crashed in the compiler (the .tmp file is left)");
-            fflush(r.f);
-            if (speed_nop(1, secs, &sp)) r3_report_line(&r, R3_INFO, "nop loop, native jit", "%.1f Minsn/s = %.2fx real time (the flag is on; the vendored core decides per block, and equal to the interpreter means it did not engage on this loop)", sp.ips / 1e6, sp.xrt);
-            else r3_report_line(&r, R3_FAIL, "nop loop, native jit", "the workload did not run");
-        } else r3_report_line(&r, R3_SKIP, "nop loop, native jit", "this CPU is not one the native JIT supports");
+        for (int w = 0; w < 2; w++) {
+            char name[48];
+            snprintf(name, sizeof name, "%s loop, interpreter", w ? "add" : "nop");
+            if (speed_loop(w, 0, secs, &sp)) r3_report_line(&r, R3_INFO, name, "%.1f Minsn/s = %.2fx real time at the emulated %u MHz (a synthetic ceiling, no goal: compare with other platforms' benchmark reports)", sp.ips / 1e6, sp.xrt, (unsigned)fm1ntt_clock_mhz());
+            else r3_report_line(&r, R3_FAIL, name, "the workload did not run");
+            snprintf(name, sizeof name, "%s loop, native jit", w ? "add" : "nop");
+            if (fm1ntt_jit_available()) {
+                r3_report_line(&r, R3_INFO, "native jit", "trying it: if the report ends here, the process crashed in the compiler (the .tmp file is left)");
+                fflush(r.f);
+                if (speed_loop(w, 1, secs, &sp)) r3_report_line(&r, R3_INFO, name, "%.1f Minsn/s = %.2fx real time (the flag is on; the vendored core decides per block)", sp.ips / 1e6, sp.xrt);
+                else r3_report_line(&r, R3_FAIL, name, "the workload did not run");
+            } else r3_report_line(&r, R3_SKIP, name, "this CPU is not one the native JIT supports");
+        }
         if (fw && *fw) {
             double xrt = 0, emu = 0;
             int halted = 0;
