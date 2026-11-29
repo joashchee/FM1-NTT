@@ -108,3 +108,24 @@ The maintainer asked for all MPL-2.0 firmwares to be included. Each was read fro
 | **LOOM-8 0.16.2** | `.fwsc` published | **Not MPL as a whole:** its own `LICENSING.md` says the firmware is **GPL-3.0-only** as a whole (the acid engine and the 909 models), with MPL-2.0 files inside; a Pack entry on a full GPL read, with 9W9's permission as a caveat |
 | **VNL-1 0.9.2** | `.fwsc` published | **Not MPL:** **GPL-3.0-only** as a whole since the `mpl-final` tag (FOMAJAM and Optimist drum engines); a Pack entry on a full GPL read |
 | **FIELD, Tonic, AEther, NOCT FM** | none in the release feed | **Cannot be bundled** until the author publishes a `.fwsc` (the app bundles the author's release byte for byte) |
+
+## FM-1 Studio's gallery, 2026-11-29
+
+FM-1 Studio's README (GPL-3.0, so only the README; https://github.com/TimSamshuijzen/fm1studiocom) lists ten firmwares its page builds: CS-1 0.3.4,
+FM-106 1.0, AURORA 0.9.1, FMINI-1 2.5.12, GR!MM 2.0.2, FELUCCA 1.8.2, SLOOP 2.8.5, SKIFF 2.5.1, JIANT 0.9.18 and X0X 1.3. Felucca and Skiff are in the
+Pack; SLOOP and X0X are on the watch list; JIANT is noted above (no release package). **New here:** AURORA (`andrewdamelio/aurora-fm1`), FMINI-1
+(`ruppert/fmini-1`), GR!MM (`GRiMMBIENT/grimm`) and FM-106 (`PatttF/fm-106`), found by a GitHub search; CS-1's repository was not found. Each one's own
+licence files were read at its latest release tag (AURORA v1.4, FMINI-1 v2.6.0, GR!MM v2.0.2, FM-106 1.02):
+
+| Firmware | Licence (own files) | Can it be in a tier? |
+| --- | --- | --- |
+| AURORA v1.4 | GPL-3.0, on GR!MM's platform | No, as it stands: its CHOIR plays VocalSet single cycles, CC BY 4.0 (the allowlist does not admit CC BY) |
+| GR!MM v2.0.2 | GPL-3.0-only; its own factory sounds; four CC0 samples | No, as it stands: VOICE's choir wavetables are VocalSet's, CC BY 4.0 |
+| FMINI-1 v2.6.0 | Felucca's `LICENSING.md` (GPL-3.0-only, MIT engines, msfa Apache-2.0) | Pack candidate: the full read of the release and its source is still to do |
+| FM-106 1.02 | Dinghy's (zvenson): GPL-3.0-only, Terminus (OFL), JieLi blobs (Apache-2.0); a designburg logo, all rights reserved | Pack candidate after two checks: whether the logo is in the package, and whether the Juno-106 voices carry Roland factory data |
+
+**A question for the Pack's Felucca entry:** GR!MM's `LICENSING.md` leaves out Felucca's eight FM6 factory voices (F1..F8) because "at least one
+(TINE EP) looks like a classic DX7 ROM voice, so their origin is not clear enough to redistribute here". Felucca states they are its own. The Pack
+carries Felucca 1.8.2 as released; whether this changes anything is the maintainer's call (it is the Pack repository's entry, not this one's). All four
+are on `firmware-watchlist.tsv` with these notes.
+
