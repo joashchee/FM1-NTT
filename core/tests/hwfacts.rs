@@ -1,6 +1,6 @@
 //! What the vendored core does with a few things the FM-1 hardware is reported to do (`docs/HARDWARE.md`, "What `pi32v2-isa` lists as open": the author's runs on one
 //! FM-1, `hw/fm1-2026-11-15-excprobe`; **not run on a unit here**). One small program, assembled with `pi32v2-isa`'s assembler (MIT-0) from the source below, writes its
-//! results into RAM and loops. The cases the core agrees with are plain tests; the three where it differs are `#[ignore]`d tests that assert the *hardware's* value, so
+//! results into RAM and loops. The cases the core agrees with are plain tests; where it still differs (the misaligned load; two more were fixed upstream, 2026-11-29) is an `#[ignore]`d test that assert the *hardware's* value, so
 //! `cargo test --test hwfacts -- --ignored` lists the differences and each starts passing the day the core is fixed (a change to `core/vendor/` is recorded in
 //! `VENDORED.md` first). Nothing is fixed here: the roadmap's rule for these is "list, do not fix".
 //!
@@ -47,16 +47,17 @@ fn integer_divide_by_zero_gives_zero_and_float_one_over_zero_gives_infinity_as_t
     assert_eq!(r[2], 0x7F80_0000, "1.0 / 0.0");
 }
 
+// (2026-11-29: this and the rep test were `#[ignore]`d differences until the vendored core was updated to upstream `3e94cf0`, whose hardware ISA fixes model both)
 #[test]
-#[ignore = "known difference: the core gives the usual quiet NaN 0x7fc00000"]
-fn float_zero_over_zero_is_0x7f800001_on_the_hardware() {
+fn float_zero_over_zero_is_0x7f800001_as_on_the_hardware() {
     assert_eq!(run()[3], 0x7F80_0001);
 }
 
 #[test]
-#[ignore = "known difference: the core runs all 40 passes of a rep"]
-fn one_rep_runs_at_most_32_times_on_the_hardware() {
-    assert_eq!(run()[4], 32);
+fn one_rep_runs_at_most_32_times_as_on_the_hardware() {
+    // the measured rule (`docs/isa-notes.md`, "Hardware facts"): below 32 a rep runs `count` times, from 32 up `(count & 31) + 1` times, so 40 runs 9 times
+    // (this test first asserted 32, a misreading of "at most 32")
+    assert_eq!(run()[4], (40 & 31) + 1);
 }
 
 #[test]

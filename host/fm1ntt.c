@@ -3537,7 +3537,9 @@ static int show_app_selftest(const char *root, App *a, UiState *ui) {
     a->bg_demos = 0; a->sw_next_ms = 0; a->sw_cursor = 0; a->paused = 1;
     show_queue(a, 100000.0); ACHECK(a->sw_pid == 0);
     a->bg_demos = 1; a->sw_next_ms = 0; a->sw_cursor = 0;
+    setenv("FM1NTT_SHOWCASE_HOLD_MS", "20000", 1);                                                  /* the worker waits: it must still be running when it is stopped and cancelled */
     show_queue(a, 100000.0);                                                                       /* file 0: no demo, so a worker */
+    unsetenv("FM1NTT_SHOWCASE_HOLD_MS");
     ACHECK(a->sw_pid > 0);
     pid_t first = a->sw_pid;
     show_queue(a, 200000.0); ACHECK(a->sw_pid == first);
@@ -3547,7 +3549,10 @@ static int show_app_selftest(const char *root, App *a, UiState *ui) {
     ACHECK(ui->info_busy && ui->info_demo_kind == 1 && strstr(ui->info_demo, "BEING MADE"));
     a->job = (SDL_Thread *)(uintptr_t)1;                                                           /* a report starts: the worker is stopped */
     ACHECK(show_poll(a, 100500.0) == 1 && a->sw_stopped == 1);
-    { int st = 0; pid_t w = 0; for (int k = 0; k < 40 && w != a->sw_pid; k++) { usleep(50000); w = waitpid(a->sw_pid, &st, WUNTRACED | WNOHANG); }   /* the stop signal lands in a moment: wait for it, up to 2 s */
+    /* the stop signal lands when the worker next runs: it is at the lowest priority (on macOS that means the efficiency cores, where a busy moment held it past 2 s, twice
+     * in five runs on 2026-11-29), so wait for it up to 10 s; it returns as soon as the stop is reported */
+    { int st = 0; pid_t w = 0; for (int k = 0; k < 200 && w != a->sw_pid; k++) { usleep(50000); w = waitpid(a->sw_pid, &st, WUNTRACED | WNOHANG); }
+      if (!(w == a->sw_pid && WIFSTOPPED(st))) fprintf(stderr, "  showcase worker: waitpid %d of %d, status %#x (exited %d code %d, signalled %d sig %d)\n", (int)w, (int)a->sw_pid, st, WIFEXITED(st), WIFEXITED(st) ? WEXITSTATUS(st) : -1, WIFSIGNALED(st), WIFSIGNALED(st) ? WTERMSIG(st) : -1);
       ACHECK(w == a->sw_pid && WIFSTOPPED(st)); }
     fill_ui(a, ui, 0); ACHECK(ui->demo_paused && strstr(ui->info_demo, "PAUSED"));
     a->job = NULL;                                                                                 /* ... and goes on when it ends */
@@ -5302,6 +5307,10 @@ int main(int argc, char **argv) {
         char base[300], res[240];
         if (show_out) snprintf(base, sizeof base, "%s", show_out); else base_dir(base, sizeof base);
         const char *bs = getenv("FM1NTT_SHOWCASE_BUDGET_S");
+        /* the self-test's hold (FM1NTT_SHOWCASE_HOLD_MS, at most 30 s): the worker waits before it works, so the test can stop, continue and cancel it before it
+         * is done; with the JIT a 15 s tour can be over in under a second on a fast computer, and the test lost that race (2026-11-29) */
+        const char *hold = getenv("FM1NTT_SHOWCASE_HOLD_MS");
+        for (int ms = hold ? atoi(hold) : 0, k = 0; k < ms && k < 30000; k += 20) usleep(20000);
         int rc = showcase_run(path, raw || has_ext(path, ".bin"), entry, show_jit, base, bs ? atof(bs) : 0, res, sizeof res);
         printf("%s\n", res);
         return rc;

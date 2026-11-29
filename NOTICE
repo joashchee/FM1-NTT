@@ -2,10 +2,11 @@ FM1-NTT: third-party material with its own licence
 
 The repository's own code is MIT (LICENSE). This part is not ours, though it is MIT too:
 
-fm1-emu (core/vendor/fm1-emu/): the crates fm1-isa, fm1-core and fm1-soc, and docs/isa-notes.md
+fm1-emu (core/vendor/fm1-emu/): the crates fm1-isa, fm1-core and fm1-soc, docs/isa-notes.md and the test capture tests/hwdsp/fm1.txt
   Copyright (c) 2026 Joakim Eriksson. Licence: MIT (core/vendor/fm1-emu/LICENSE, copied unchanged).
-  Source: https://github.com/joakimeriksson/fm1-emu , commit 60645a58d6cd1597ed565a3f00e4981964623232 (2026-11-15), version 0.5.1.
-  Changed: only the workspace Cargo.toml's `members` (three crates); no source file is edited. core/vendor/fm1-emu/VENDORED.md has the detail.
+  Source: https://github.com/joakimeriksson/fm1-emu , commit 3e94cf0170479ca49b8d6a2228c84d41cfb4cf0f (2026-11-28; updated from 60645a5 on 2026-11-29), version 0.5.1.
+  Changed: the workspace Cargo.toml's `members` (three crates), and a few source files by this project (the AArch64 block compiler, two crash fixes, a
+  diagnostics counter), each recorded in core/vendor/fm1-emu/VENDORED.md.
   Any package or binary that carries it must carry this notice and that licence text (r36s/package/build-deb.sh copies both).
 
 msfa (core/vendor/msfa/, and its port to Rust, core/src/fm6.rs): Google's music-synthesizer-for-android, a DX7-class 6-operator FM engine

@@ -1,10 +1,12 @@
 # Vendored: fm1-emu (Joakim Eriksson)
 
 - **Source:** https://github.com/joakimeriksson/fm1-emu
-- **Commit:** `60645a58d6cd1597ed565a3f00e4981964623232` (2026-11-15, "Merge pull request #190 from joakimeriksson/plugin-version"), version 0.5.1
+- **Commit:** `3e94cf0170479ca49b8d6a2228c84d41cfb4cf0f` (2026-11-28, "Merge pull request #237 from eubide/clock-minimum-hint"), version 0.5.1; **updated 2026-11-29** from
+  `60645a58d6cd1597ed565a3f00e4981964623232` (2026-11-15), 207 commits (see "The update of 2026-11-29" at the end)
 - **Licence:** MIT, "Copyright (c) 2026 Joakim Eriksson" (`LICENSE`, copied unchanged)
 - **What is here:** `crates/fm1-isa` (the generated pi32v2 decoder), `crates/fm1-core` (the CPU interpreter and its JITs), `crates/fm1-soc`
-  (the memory map and peripherals: LCD, flash, audio, USB, the `.fwsc` package reader), and `docs/isa-notes.md`. All three crates have no
+  (the memory map and peripherals: LCD, flash, audio, USB, the `.fwsc` package reader), `docs/isa-notes.md`, and (since 2026-11-29) `tests/hwdsp/fm1.txt`,
+  the FM-1 capture `crates/fm1-soc/tests/hwdsp_fm1.rs` reads (1.1 MB of text; without it that test could not run). All three crates have no
   dependencies of their own.
 - **What is not:** `fm1-gdbstub`, `fm1-emu` (the CLI), `fm1-live` (the window, `minifb`/`cpal`/`midir`), `fm1-web`, `fm1-plugin`, the `isa/`
   tables and tools, and every firmware (upstream does not host them either).
@@ -51,3 +53,29 @@
 - **Updating:** fetch the new commit into an empty folder outside the repository, diff it against this tree, read the diff, copy, and change
   the commit above, `NOTICE`, `docs/LICENSING.md` and the changelog in the same commit. Run `scripts/check.sh`.
 - **Not ours to fix here:** a bug in these crates is reported or fixed upstream; a local fix is a recorded change above.
+
+## The update of 2026-11-29 (`60645a5` to `3e94cf0`)
+
+Fetched as GitHub's archives of both commits into an empty folder outside the repository; for each vendored file, this tree, the old commit and the
+new were merged three ways (`git merge-file`) and the result read. Upstream changed 20 files of the three crates (about 4,200 lines added),
+among them **jvitkauskas's hardware ISA fixes** (`pi32v2-isa`'s author: every float NaN is `0x7f800001`; float-to-integer of a NaN gives the
+infinity of its sign; register shifts take the count's low 8 bits and shift everything out from 32; a `rep` of 32 or more runs `(count & 31) + 1`
+times), a `refill.rs`, an `examples/hw_replay.rs`, and more of the DSP blocks' models.
+
+- **Our AArch64 compiler work (`jit.rs`, `jit_a64.rs`) is kept**, and upstream's changes are carried into it: the float ops on the held registers
+  take upstream's NaN rules (and only ops 0-3: min / max go to upstream's new `fminmax`), `h_sti`'s new profiling flag, the short-window rule of
+  the inline RAM / XIP check in `in_range`'s general form (its immediate form already never enters a window shorter than the access), and **the
+  register-shift rule in `alu3`** (the held-register path does not go through upstream's `alu`, so the merge alone missed it: four of upstream's
+  JIT tests failed until it was carried over by hand). The vendored tests pass (96 in `fm1-core`, with this project's three; 141 in `fm1-soc`;
+  `hwdsp_fm1`'s three with the capture), as do this repository's (`core/tests/determinism.rs` holds the JIT's sound and screens equal to the
+  interpreter's on a real firmware).
+- **`fwsc.rs`: upstream fixed the damaged-package panic itself** (the area's offset checked before use, the same messages); this tree keeps only
+  its three-line `blk > end` check on top. **`ram.rs`: upstream added `read32_end` / `write32_end`** and routes a word that straddles the end of
+  RAM to them (the same rule: 0 past the end, writes there dropped); this tree's own guard in `read32` and friends stays as well. So the two
+  crashes this project found are fixed upstream; reporting them is no longer needed.
+- **`lib.rs`:** `Cpu::jit_counts` (this project's) carried over unchanged.
+- **Measured (an Apple M1, 2026-11-29):** the native JIT is as fast as before (WORN TAPE 2.15 ms a 512-frame buffer); **the interpreter is about
+  10% slower** (WORN TAPE 16.0 to 17.6 ms a buffer; the benchmark's addition loop 218 to 194 Minsn/s), the cost of the hardware rules it now
+  follows. The R36S uses the JIT; nothing was run on a unit.
+- `core/tests/hwfacts.rs`: two of its three known differences (0/0 and `rep`) are gone; the misaligned word load still differs.
+
