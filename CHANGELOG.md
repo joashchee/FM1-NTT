@@ -4,6 +4,7 @@ Add a bullet whenever a change lands. Newest first.
 
 ## Unreleased
 
+- 2026-11-29 (host): **FILES lists each firmware's saved settings** (`saves/<sha256>.flash`, marked K; A says what they are, Y forgets them after a question, without a power cycle), and **a legend line** names R, S, K and the 1 and 2 compare marks. **About lists the pad's and the keyboard's keys**, and **the font gained the backquote** (the Keymap's "` KEY" row drew '?'); the self-test checks both pages' characters all have glyphs.
 - 2026-11-23 (checks): **the C host's self-test passes under ASan and UBSan** (gcc, Debian 12 arm64 under Docker, the light run): no report.
 - 2026-11-23 (core example): **`bufcost` can hold a chord** (`bufcost FW jit 512 chord`); with four keys held the cost per buffer is still even on all 15 firmwares (p99 1.1 to 1.4x the mean; the stock firmware 1.93x), so even pacing stays unneeded.
 - 2026-11-23 (host): **TOOLS has rows for the flash chip and the second core's fault policy** (17 rows); the footer says F1 for zoom (not Tab) and the Keymap's system page lists the keyboard map.

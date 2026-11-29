@@ -103,7 +103,7 @@ typedef struct {
     char files[PX_MAX_FILES][PX_NAME];
     char fpaths[PX_MAX_FILES][300];     /* each entry's full path */
     char fbundled[PX_MAX_FILES];        /* 1 when it ships with the app (bundled-firmware/) */
-    char fkind[PX_MAX_FILES];           /* 0 a firmware or instrument, 1 a recording (.wav in recordings), 2 a flash slot (slotN.flash in slots): the person's own, last in the list */
+    char fkind[PX_MAX_FILES];           /* 0 a firmware or instrument, 1 a recording (.wav in recordings), 2 a flash slot (slotN.flash in slots), 3 a firmware's saved settings (saves/<sha256>.flash): the person's own, last in the list */
     char del_name[PX_NAME], del_path[300];   /* the file a delete question is about */
     /* compare mode: two firmwares' demos (the same tour, so the same notes), one sound at a time on one clock; pl.pcm is the side being heard */
     int cmp_on, cmp_side, cmp_n, cmp_start[40], cmp_peak[2][40], cmp_diff[40], cmp_nf[2], cmp_ms[2][400];
@@ -594,6 +594,14 @@ static void persist_forget(App *a) {
     a->fl_dirty = 0;
 }
 
+/* Is FILES row i the remembered settings of the firmware that is loaded? (its file name is that firmware's SHA-256) */
+static int save_is_loaded(const App *a, int i) {
+    if (i < 0 || i >= a->nfiles || a->fkind[i] != 3 || !a->fl_sha[0]) return 0;
+    const char *b = strrchr(a->fpaths[i], '/');
+    b = b ? b + 1 : a->fpaths[i];
+    return !strncmp(b, a->fl_sha, 64) && !strcmp(b + 64, ".flash");
+}
+
 /* Loading is two phases so the slow one can run on a job thread (FILES): load_boot reads the file and boots the machine (disk and emulator, touches no UI state: its
  * error goes in `why`), load_finish puts the result into the app (the voices, the name, the saved flash) and runs on the main thread. load_firmware is both, in a row,
  * for the start-up splash, the command line and the self-test. */
@@ -700,7 +708,13 @@ static int cmp_ents(const void *x, const void *y) {
     int ga = a->bundled ? a->bundled : a->kind ? 3 + a->kind : 0, gb = b->bundled ? b->bundled : b->kind ? 3 + b->kind : 0;   /* firmware yours, bundled, pack, then recordings and slots */
     return ga != gb ? ga - gb : strcasecmp(a->name, b->name);
 }
-/* The person's own saved files: recordings (kind 1, .wav) and flash slots (kind 2, slotN.flash with N 1 to 4). */
+/* A firmware's remembered settings file: 64 lowercase hex digits (its SHA-256) and ".flash". */
+static int is_save_name(const char *nm) {
+    for (int i = 0; i < 64; i++) if (!((nm[i] >= '0' && nm[i] <= '9') || (nm[i] >= 'a' && nm[i] <= 'f'))) return 0;
+    return !strcmp(nm + 64, ".flash");
+}
+/* The person's own saved files: recordings (kind 1, .wav), flash slots (kind 2, slotN.flash with N 1 to 4) and the settings a firmware saved (kind 3,
+ * saves/<sha256>.flash, listed as SETTINGS and the hash's first 12 digits, since the name is too long for a row). */
 static int add_user(FileEnt *out, int n, const char *dir, int kind) {
     DIR *d = opendir(dir);
     struct dirent *e;
@@ -708,10 +722,11 @@ static int add_user(FileEnt *out, int n, const char *dir, int kind) {
         char p[600];
         const char *nm = e->d_name;
         if (nm[0] == '.') continue;
-        int ok = kind == 1 ? has_ext(nm, ".wav") : (!strncmp(nm, "slot", 4) && nm[4] >= '1' && nm[4] <= '4' && !strcmp(nm + 5, ".flash"));
+        int ok = kind == 1 ? has_ext(nm, ".wav") : kind == 3 ? is_save_name(nm) : (!strncmp(nm, "slot", 4) && nm[4] >= '1' && nm[4] <= '4' && !strcmp(nm + 5, ".flash"));
         snprintf(p, sizeof p, "%s/%s", dir, nm);
-        if (!ok || !is_file(p) || strlen(nm) >= PX_NAME - 4 || strlen(p) >= sizeof out->path) continue;
-        snprintf(out[n].name, PX_NAME, "%s", nm);
+        if (!ok || !is_file(p) || (kind != 3 && strlen(nm) >= PX_NAME - 4) || strlen(p) >= sizeof out->path) continue;
+        if (kind == 3) snprintf(out[n].name, PX_NAME, "SETTINGS %.12s", nm);
+        else snprintf(out[n].name, PX_NAME, "%s", nm);
         snprintf(out[n].path, sizeof out[n].path, "%s", p);
         out[n].bundled = 0; out[n++].kind = kind;
     }
@@ -760,7 +775,7 @@ static void scan_files(App *a) {
     n = add_dir(ents, n, idir, 0);
     if (bdir[0]) n = add_dir(ents, n, bdir, 1);
     if (pdir[0]) n = add_dir(ents, n, pdir, 2);
-    { char ud[300]; sub_path(ud, sizeof ud, "recordings", NULL); n = add_user(ents, n, ud, 1); sub_path(ud, sizeof ud, "slots", NULL); n = add_user(ents, n, ud, 2); }
+    { char ud[300]; sub_path(ud, sizeof ud, "recordings", NULL); n = add_user(ents, n, ud, 1); sub_path(ud, sizeof ud, "slots", NULL); n = add_user(ents, n, ud, 2); sub_path(ud, sizeof ud, "saves", NULL); n = add_user(ents, n, ud, 3); }
     qsort(ents, (size_t)n, sizeof *ents, cmp_ents);
     a->nfiles = n;
     for (int i = 0; i < n; i++) {
@@ -1373,7 +1388,12 @@ static void act(App *a, int act) {
             a->confirm = CF_NONE;
             if (k == CF_RESET) do_reset(a);
             else if (k == CF_RESTORE) restore_flash(a);
-            else if (k == CF_DELETE) { if (unlink(a->del_path) == 0) { say(a, 1, "Deleted %s", a->del_name); scan_files(a); } else say(a, 3, "Cannot delete %s", a->del_name); }
+            else if (k == CF_DELETE) {
+                int was_loaded = 0;
+                for (int i = 0; i < a->nfiles; i++) if (!strcmp(a->fpaths[i], a->del_path)) was_loaded = save_is_loaded(a, i);
+                if (was_loaded) { a->fl_rev = fm1ntt_flash_revision(a->m); a->fl_dirty = 0; }   /* forgotten: not written again until the firmware saves something new */
+                if (unlink(a->del_path) == 0) { say(a, 1, "Deleted %s", a->del_name); scan_files(a); } else say(a, 3, "Cannot delete %s", a->del_name);
+            }
             else if (k == CF_QUIT) { rec_stop(a); a->quit = 1; }
         } else if (act == A_BACK) { a->confirm = CF_NONE; say(a, 0, "Cancelled", NULL); }
         return;
@@ -1389,8 +1409,8 @@ static void act(App *a, int act) {
         else if (act == A_END) a->file_sel = rows - 1;
         else if (act == A_UP) a->file_sel = (a->file_sel + rows - 1) % rows;
         else if (act == A_DOWN) a->file_sel = (a->file_sel + 1) % rows;
-        else if (act == A_PGUP) a->file_sel = a->file_sel - (a->mode == MODE_ZOOMED ? 20 : 22) < 0 ? 0 : a->file_sel - (a->mode == MODE_ZOOMED ? 20 : 22);
-        else if (act == A_PGDN) a->file_sel = a->file_sel + (a->mode == MODE_ZOOMED ? 20 : 22) >= rows ? rows - 1 : a->file_sel + (a->mode == MODE_ZOOMED ? 20 : 22);
+        else if (act == A_PGUP) a->file_sel = a->file_sel - (a->mode == MODE_ZOOMED ? 19 : 21) < 0 ? 0 : a->file_sel - (a->mode == MODE_ZOOMED ? 19 : 21);
+        else if (act == A_PGDN) a->file_sel = a->file_sel + (a->mode == MODE_ZOOMED ? 19 : 21) >= rows ? rows - 1 : a->file_sel + (a->mode == MODE_ZOOMED ? 19 : 21);
         else if (act == A_X) { scan_files(a); say(a, 0, "Rescanned the folder", NULL); }
         else if (act == A_OK) {
             if (a->file_sel < a->nfiles) {
@@ -1588,7 +1608,7 @@ static void keymap_load(void) {
  * that holds the rest). Never renamed, reordered or missing; Benchmark would be hidden only when there was nothing to measure, and there is (TOOLS > Benchmark). */
 enum { MM_ABOUT, MM_THEME, MM_KEYMAP, MM_REPORT, MM_DEMO, MM_BENCH, MM_QUIT, MM_TOOLS, MM_COUNT };
 static const char *const MM_LABEL[MM_COUNT] = {"ABOUT", "COLOUR THEME", "KEYMAP", "DEVICE REPORT", "REC DEMO", "BENCHMARK", "QUIT", "TOOLS"};
-#define ABOUT_LINES 6
+#define ABOUT_LINES 10
 
 /* The panel changes, whoever asked (the carousel, a chord, the menu): the one before is remembered for R1 + Fn, and what the old panel held is let go. */
 static void panel_switch(App *a, int p) {
@@ -1848,7 +1868,9 @@ static void fill_menu(const App *a, UiState *u) {
         snprintf(u->menu_title, sizeof u->menu_title, "ABOUT");
         snprintf(u->menu_foot, sizeof u->menu_foot, "ANY KEY CLOSES");
         snprintf(v, sizeof v, "V%s %s", fm1ntt_version(), FM1NTT_BUILD);
-        const char *lines[ABOUT_LINES] = {"FM1-NTT", v, "FM-1 FIRMWARE SANDBOX AND EMULATOR", "MIT LICENCE", "BASED ON THE MIT FM1-EMU", "EACH FIRMWARE KEEPS ITS OWN LICENCE"};
+        const char *lines[ABOUT_LINES] = {"FM1-NTT", v, "FM-1 FIRMWARE SANDBOX AND EMULATOR", "MIT LICENCE", "BASED ON THE MIT FM1-EMU", "EACH FIRMWARE KEEPS ITS OWN LICENCE",
+                                         "PAD: L1+R1 MENU  L2+R2 CONTEXT  FN PANEL", "R1 HELD PAGES UP AND DOWN  START PAUSES",
+                                         "KEYS: ` MENU  \\ CONTEXT  T PANEL  F1 ZOOM", "KEYMAP IN THIS MENU LISTS EVERY BUTTON"};
         u->menu_n = ABOUT_LINES;
         for (int i = 0; i < ABOUT_LINES; i++) snprintf(u->menu_label[i], PX_NAME, "%s", lines[i]);
     }
@@ -1937,7 +1959,7 @@ static void fill_ui(App *a, UiState *u, int use_lock) {
     snprintf(u->file_dir, sizeof u->file_dir, "%s", dir);
     snprintf(u->bundled_dir, sizeof u->bundled_dir, "%s", a->bdir);
     snprintf(u->pack_dir, sizeof u->pack_dir, "%s", a->pdir);
-    for (int i = 0; i < a->nfiles; i++) snprintf(u->files[i], PX_NAME, "%c%c %s", !strcmp(a->fpaths[i], a->cmp_pa) && a->cmp_pa[0] ? '1' : !strcmp(a->fpaths[i], a->cmp_pb) && a->cmp_pb[0] ? '2' : !strcmp(a->fpaths[i], a->fw_path) && a->fw_path[0] ? '*' : ' ', a->fbundled[i] == 2 ? 'G' : a->fbundled[i] ? 'B' : a->fkind[i] == 1 ? 'R' : a->fkind[i] == 2 ? 'S' : ' ', a->files[i]);
+    for (int i = 0; i < a->nfiles; i++) snprintf(u->files[i], PX_NAME, "%c%c %s", !strcmp(a->fpaths[i], a->cmp_pa) && a->cmp_pa[0] ? '1' : !strcmp(a->fpaths[i], a->cmp_pb) && a->cmp_pb[0] ? '2' : !strcmp(a->fpaths[i], a->fw_path) && a->fw_path[0] ? '*' : ' ', a->fbundled[i] == 2 ? 'G' : a->fbundled[i] ? 'B' : a->fkind[i] == 1 ? 'R' : a->fkind[i] == 2 ? 'S' : a->fkind[i] == 3 ? 'K' : ' ', a->fkind[i] == 3 && save_is_loaded(a, i) ? "SETTINGS OF THE LOADED FIRMWARE" : a->files[i]);
     u->nfiles = a->nfiles;
     u->file_sel = a->file_sel;
     u->cpu_sel = a->cpu_sel;
@@ -2731,6 +2753,11 @@ static int files_user_press(App *a, int act) {
     if (act == A_Y) { snprintf(a->del_name, sizeof a->del_name, "%s", a->files[i]); snprintf(a->del_path, sizeof a->del_path, "%s", a->fpaths[i]); a->confirm = CF_DELETE; return 1; }
     if (act != A_OK) return 0;
     if (kind == 2) { a->slot = a->files[i][4] - '0'; a->confirm = CF_RESTORE; return 1; }
+    if (kind == 3) {
+        if (save_is_loaded(a, i)) say(a, 0, "The loaded firmware's saved settings: Y forgets them (the firmware keeps running as it is)", NULL);
+        else say(a, 0, "Settings a firmware saved: they go back in when that firmware is loaded. Y forgets them", NULL);
+        return 1;
+    }
     int16_t *pcm = NULL; size_t fr = 0;
     if (show_wav_read(a->fpaths[i], &pcm, &fr) != 0) { free(pcm); say(a, 3, "That recording cannot be played (this app's own 44.1 kHz stereo WAVs up to 3 minutes)", NULL); return 1; }
     player_stop(a);
@@ -3943,6 +3970,12 @@ static int selftest(void) {
         CHECK(u->menu_value[MM_THEME][0] != 0);
         TAP(1 /* A */); CHECK(p.menu_kind == MK_ABOUT);                                     /* About: A on the first item; any key closes it */
         fill_menu(&p, u); CHECK(u->menu_n == ABOUT_LINES && !strcmp(u->menu_label[0], "FM1-NTT") && u->menu_label[1][0] == 'V');
+        {   /* every character of About and the Keymap's system page has a glyph (the backquote once drew as '?') */
+            int miss = 0;
+            for (int i = 0; i < u->menu_n; i++) for (const char *q = u->menu_label[i]; *q; q++) miss += !px_has_glyph((unsigned char)*q);
+            for (int i = 0; i < KM_SYS_N; i++) for (int j = 0; j < 2; j++) for (const char *q = KM_SYS_ROWS[i][j]; *q; q++) miss += !px_has_glyph((unsigned char)*q);
+            CHECK(miss == 0 && strstr(u->menu_label[8], "` MENU") && strstr(u->menu_label[8], "\\ CONTEXT"));
+        }
         TAP(5 /* R1 */); CHECK(p.menu_kind == MK_NONE);
         PD(PAD_L1); PD(PAD_R1); PU(PAD_R1); PU(PAD_L1); TAP(0 /* B */); CHECK(p.menu_kind == MK_NONE && !p.quit);
         PD(PAD_L1); PD(PAD_R1); PU(PAD_R1); PU(PAD_L1); for (int i = 0; i < MM_QUIT; i++) TAP(9 /* down */); CHECK(p.menu_sel == MM_QUIT); TAP(1); CHECK(p.quit == 1 && p.menu_kind == MK_NONE); p.quit = 0;
@@ -4236,6 +4269,25 @@ static int selftest(void) {
         act(&a, A_Y); CHECK(a.confirm == CF_DELETE); act(&a, A_OK);
         CHECK(!is_file(wp) && a.nfiles == 5 && a.msg_style == 1);                                       /* A deletes it and the list follows */
         snprintf(wp, sizeof wp, "%s/bad.wav", rd); unlink(wp); unlink(sp); snprintf(f2, sizeof f2, "%s/slot9.flash", sd); unlink(f2);
+        {   /* a firmware's saved settings (saves/<sha256>.flash): listed as K with the hash's start, A says what they are, Y forgets them after a question;
+             * the loaded firmware's is named so, and forgetting it does not write it back */
+            char vd[300], vp[400], vbad[400];
+            static const char *const H = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+            sub_path(vd, sizeof vd, "saves", NULL); mkdir_p(vd);
+            snprintf(vp, sizeof vp, "%s/%s.flash", vd, H); write_atomic(vp, junk, 64);
+            snprintf(vbad, sizeof vbad, "%s/not-a-hash.flash", vd); write_atomic(vbad, junk, 64);              /* not a save: not listed */
+            scan_files(&a);
+            CHECK(a.nfiles == 4 && a.fkind[3] == 3 && !strcmp(a.files[3], "SETTINGS 0123456789ab") && !save_is_loaded(&a, 3));
+            UiState *vu = calloc(1, sizeof *vu); CHECK(vu != NULL);
+            if (vu) { fill_ui(&a, vu, 0); CHECK(!strcmp(vu->files[3], " K SETTINGS 0123456789ab")); }
+            char keep_sha[65]; snprintf(keep_sha, sizeof keep_sha, "%s", a.fl_sha); snprintf(a.fl_sha, sizeof a.fl_sha, "%s", H);
+            CHECK(save_is_loaded(&a, 3));
+            if (vu) { fill_ui(&a, vu, 0); CHECK(!strcmp(vu->files[3], " K SETTINGS OF THE LOADED FIRMWARE")); free(vu); }
+            a.file_sel = 3; act(&a, A_OK); CHECK(a.confirm == CF_NONE && is_file(vp) && a.msg_style == 0);   /* A only says what it is */
+            a.fl_dirty = 1; act(&a, A_Y); CHECK(a.confirm == CF_DELETE); act(&a, A_OK);
+            CHECK(!is_file(vp) && !a.fl_dirty && a.nfiles == 3);                                           /* forgotten, and not to be written back */
+            snprintf(a.fl_sha, sizeof a.fl_sha, "%s", keep_sha); unlink(vbad);
+        }
         scan_files(&a);
         CHECK(a.nfiles == 3);
         a.slot = 1;

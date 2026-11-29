@@ -112,7 +112,7 @@ static const PxGlyph px_glyphs[] = {
     {':', "...../.##../.##../...../.##../.##../....."}, {';', "...../.##../.##../...../.##../..#../.#..."},
     {'-', "...../...../...../#####/...../...../....."}, {'_', "...../...../...../...../...../...../#####"},
     {'+', "...../..#../..#../#####/..#../..#../....."}, {'=', "...../...../#####/...../#####/...../....."},
-    {'/', "....#/....#/...#./..#../.#.../#..../#...."}, {'\\', "#..../#..../.#.../..#../...#./....#/....#"},
+    {'/', "....#/....#/...#./..#../.#.../#..../#...."}, {'\\', "#..../#..../.#.../..#../...#./....#/....#"}, {'`', ".#.../..#../...#./...../...../...../....."},
     {'(', "...#./..#../.#.../.#.../.#.../..#../...#."}, {')', ".#.../..#../...#./...#./...#./..#../.#..."},
     {'[', ".###./.#.../.#.../.#.../.#.../.#.../.###."}, {']', ".###./...#./...#./...#./...#./...#./.###."},
     {'<', "...#./..#../.#.../#..../.#.../..#../...#."}, {'>', ".#.../..#../...#./....#/...#./..#../.#..."},
@@ -135,6 +135,14 @@ static inline uint64_t px_glyph_bits(int ch) {
     uint64_t bits = 0;
     for (const char *p = rows; *p; p++) if (*p != '/') bits = (bits << 1) | (*p == '#');
     return bits;
+}
+
+/* 1 when the font draws `ch` as itself (a space counts; an unknown byte would draw as '?'). */
+static inline int px_has_glyph(int ch) {
+    if (ch >= 'a' && ch <= 'z') ch -= 32;
+    if (ch == ' ') return 1;
+    for (int i = 0; i < PX_NGLYPHS; i++) if (px_glyphs[i].ch == ch) return 1;
+    return 0;
 }
 
 enum { PX_CELL_W = 6, PX_CELL_H = 8 };
@@ -484,9 +492,9 @@ static inline void px_panel_files(uint32_t *c, PxRect r, const UiState *u, int n
     px_box(c, (PxRect){r.x + 4, r.y + 8, r.w - 8, 28}, "FOLDER");
     px_text(c, x, r.y + 20, u->file_dir, C_DIM, 1, w);
     int page = 0, pages;
-    PxRect lr = {x, r.y + 52, w, per * 12};
+    PxRect lr = {x, r.y + 52, w, (per - 1) * 12};
     px_box(c, (PxRect){r.x + 4, r.y + 42, r.w - 8, per * 12 + 28}, NULL);
-    pages = px_list(c, lr, u->files, u->nfiles, u->file_sel, per, &page);
+    pages = px_list(c, lr, u->files, u->nfiles, u->file_sel, per - 1, &page);      /* one row less than the box holds: the two legend lines sit below */
     snprintf(line, sizeof line, "PAGE %d/%d", page + 1, pages);
     px_text(c, r.x + r.w - 12 - px_text_w(line, 1), r.y + 39, line, C_HEAD, 1, 0);
     if (u->nfiles == 0) px_wrap(c, x, r.y + 60, "NO FIRMWARE FILES (.FWSC OR .BIN) HERE. COPY YOURS TO THE FOLDER, THEN X TO RESCAN.", C_WARN, w, 4);
@@ -494,7 +502,8 @@ static inline void px_panel_files(uint32_t *c, PxRect r, const UiState *u, int n
         const char *foot = u->bundled_dir[0] || u->pack_dir[0]
             ? (narrow ? "B BUNDLED  G GPL PACK" : (u->pack_dir[0] ? "B = BUNDLED (MIT)   G = THE GPL PACK (SOURCE INCLUDED)" : "B = BUNDLED WITH THE APP: SEE NOTICE"))
             : "NO BUNDLED FIRMWARE OR PACK FOUND NEXT TO THE APP";
-        px_text(c, x, r.y + 52 + per * 12 + 4, u->bundled_dir[0] ? foot : (u->pack_dir[0] ? (narrow ? "NO BUNDLED FIRMWARE FOUND" : "G = THE GPL PACK. NO BUNDLED FIRMWARE FOUND") : foot), u->bundled_dir[0] ? C_DIM : C_WARN, 1, w);
+        px_text(c, x, r.y + 52 + per * 12 - 7, u->bundled_dir[0] ? foot : (u->pack_dir[0] ? (narrow ? "NO BUNDLED FIRMWARE FOUND" : "G = THE GPL PACK. NO BUNDLED FIRMWARE FOUND") : foot), u->bundled_dir[0] ? C_DIM : C_WARN, 1, w);
+        px_text(c, x, r.y + 52 + per * 12 + 4, narrow ? "R REC  S SLOT  K SAVED  1 2 PAIR" : "R RECORDING  S SLOT  K SAVED SETTINGS  1 2 COMPARE (Y MARKS)", C_DIM, 1, w);
     }
     int by = r.y + 42 + per * 12 + 34;
     px_box(c, (PxRect){r.x + 4, by, r.w - 8, 56}, "LOADED");
