@@ -198,6 +198,10 @@ impl Engine for Fm6Engine {
         self.synth.note_on(note, velocity);
     }
 
+    fn glide(&mut self, ms: i32) {
+        self.synth.set_glide(ms);
+    }
+
     fn note_off(&mut self, note: u8) {
         self.synth.note_off(note);
     }

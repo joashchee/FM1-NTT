@@ -937,6 +937,10 @@ pub struct Voice {
     /// amp mod depth and each operator's AMS: all 0 unless the tuning is `Stock` (msfa has none)
     ampmoddepth: i32,
     ams: [usize; 6],
+    /// glide (FM1-NTT's, not msfa's): a pitch offset in log-frequency units from the note before, multiplied by `glide_k` each block until it is gone; 0 without glide,
+    /// and then nothing below changes (msfa's output, bit for bit)
+    glide: f64,
+    glide_k: f64,
 }
 
 /// The MIDI pitch wheel's centre.
@@ -964,6 +968,8 @@ impl Voice {
             pitchmodsens: 0,
             ampmoddepth: 0,
             ams: [0; 6],
+            glide: 0.0,
+            glide_k: 0.0,
         };
         // each carrier's place among the carriers, taken in operator order (the record holds operator 6 first): Felucca's tuning uses it
         let alg = (g(134) & 31) as usize;
@@ -1013,6 +1019,13 @@ impl Voice {
         let senslfo = self.pitchmodsens.wrapping_mul(lfo_val - (1 << 23));
         pitchmod = pitchmod.wrapping_add(((pmd as i64 * senslfo as i64) >> 39) as i32);
         pitchmod = pitchmod.wrapping_add((pitch_bend - PITCH_CENTRE) << 9);
+        if self.glide != 0.0 {
+            pitchmod = pitchmod.wrapping_add(self.glide as i32);
+            self.glide *= self.glide_k;
+            if self.glide.abs() < 1.0 {
+                self.glide = 0.0;
+            }
+        }
         for op in 0..6 {
             self.params[op].gain[0] = self.params[op].gain[1];
             let mut level = self.env[op].getsample();
@@ -1124,6 +1137,9 @@ pub struct Synth {
     output: Output,
     lowcut: (f64, f64),
     spare: Vec<i16>,
+    /// glide time in ms (0 off) and the last note struck, which a new note slides from
+    glide_ms: i32,
+    last_note: Option<u8>,
 }
 
 impl Synth {
@@ -1134,7 +1150,7 @@ impl Synth {
         lfo.reset(&t, lfo_params(&patch));
         let blank = Voice::new(&t, &patch, 60, 100);
         let slots = (0..VOICES).map(|_| Slot { voice: blank.clone(), midi_note: 0, keydown: false, live: false, quiet: 0 }).collect();
-        Ok(Synth { t, lfo, patch, slots, current: 0, pitch_bend: PITCH_CENTRE, tuning: Tuning::Msfa, output: Output::Msfa, lowcut: (0.0, 0.0), spare: Vec::new() })
+        Ok(Synth { t, lfo, patch, slots, current: 0, pitch_bend: PITCH_CENTRE, tuning: Tuning::Msfa, output: Output::Msfa, lowcut: (0.0, 0.0), spare: Vec::new(), glide_ms: 0, last_note: None })
     }
 
     pub fn set_voice(&mut self, voice: &[u8; 128]) {
@@ -1156,22 +1172,28 @@ impl Synth {
         self.pitch_bend = bend.clamp(0, 0x3fff);
     }
 
+    /// Glide (portamento; FM1-NTT's, msfa has none): a note slides from the last note struck to its own pitch, in the log domain, 99% of the way in `ms`
+    /// (0 off, at most 5000), as `analog` and `fm4` do. Each voice slides on its own; a chord's notes all start from the one note before.
+    pub fn set_glide(&mut self, ms: i32) {
+        self.glide_ms = ms.clamp(0, 5000);
+    }
+
     pub fn note_on(&mut self, note: u8, velocity: u8) {
         if velocity == 0 {
             return self.note_off(note);
         }
+        let from = self.last_note.replace(note);
         for k in 0..VOICES {
             let i = (self.current + k) % VOICES;
             if !self.slots[i].keydown {
                 self.current = (i + 1) % VOICES;
                 self.lfo.keydown();
-                self.slots[i] = Slot {
-                    voice: Voice::with_tuning(&self.t, &self.patch, note as i32, velocity as i32, self.tuning),
-                    midi_note: note,
-                    keydown: true,
-                    live: true,
-                    quiet: 0,
-                };
+                let mut voice = Voice::with_tuning(&self.t, &self.patch, note as i32, velocity as i32, self.tuning);
+                if let (true, Some(f)) = (self.glide_ms > 0, from) {
+                    voice.glide = f64::from(midinote_to_logfreq(i32::from(f.min(127))) - midinote_to_logfreq(i32::from(note.min(127))));
+                    voice.glide_k = (-4.6 * N as f64 / (f64::from(self.glide_ms) * 0.001 * self.t.sample_rate)).exp();
+                }
+                self.slots[i] = Slot { voice, midi_note: note, keydown: true, live: true, quiet: 0 };
                 return;
             }
         }
@@ -1297,6 +1319,53 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn glide_slides_from_the_last_note_to_the_next_and_off_changes_nothing() {
+        let sine = crate::factory::voices()[0];
+        let play = |ms: i32| {
+            let mut e = Synth::new(44_100.0, &sine).unwrap();
+            e.set_glide(ms);
+            let mut buf = vec![0i16; 4410];
+            e.note_on(57, 100);
+            e.render(&mut buf);
+            e.note_off(57);
+            e.render(&mut buf);
+            e.note_on(69, 100);
+            let mut out = vec![0i16; 22_050];
+            e.render(&mut out);
+            out
+        };
+        let none = play(0);
+        let g = play(300);
+        let f = |x: &[i16], lo: usize, hi: usize| {
+            let seg = &x[lo..hi];
+            let z = seg.windows(2).filter(|w| (w[0] < 0) != (w[1] < 0)).count();
+            z as f64 / 2.0 * 44_100.0 / seg.len() as f64
+        };
+        let (n_hz, early, late) = (f(&none, 2048, 8192), f(&g, 1024, 3072), f(&g, 14_000, 22_050));
+        assert!((n_hz - 440.0).abs() < 10.0, "no glide: the new pitch at once, {n_hz}");
+        assert!(n_hz / early > 1.2, "glide starts below the target: {n_hz} vs {early}");
+        assert!((late / n_hz - 1.0).abs() < 0.03, "and arrives: {late} vs {n_hz}");
+        // glide 0 is msfa's output exactly: the same as a synth that was never told about glide
+        let mut plain = Synth::new(44_100.0, &sine).unwrap();
+        let mut buf = vec![0i16; 4410];
+        plain.note_on(57, 100);
+        plain.render(&mut buf);
+        plain.note_off(57);
+        plain.render(&mut buf);
+        plain.note_on(69, 100);
+        let mut out = vec![0i16; 22_050];
+        plain.render(&mut out);
+        assert_eq!(out, none);
+        // a huge value is clamped, not trusted
+        let mut e = Synth::new(44_100.0, &sine).unwrap();
+        e.set_glide(i32::MAX);
+        e.note_on(127, 100);
+        e.note_on(0, 100);
+        e.render(&mut out[..2048]);
+        assert!(out[..2048].iter().any(|&v| v != 0));
+    }
 
     fn voice(alg: u8) -> [u8; 128] {
         let mut v = [0u8; 128];
