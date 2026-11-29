@@ -139,6 +139,9 @@ pub enum Step {
     EncoderSingles(usize, i32),
     /// Press and release button `n` (`devices::BUTTON_NAMES` order).
     Button(usize),
+    /// A DX7 single-parameter write over the MIDI IN jack on `channel` (`F0 43 1n gg pp vv F7`, the voice parameter number 0 to 155 and its value), each byte
+    /// at the wire's pace: the stock firmware takes it (`docs/FM-1-MIDI.md`) and keeps it across a Program Change (`core/examples/sysexpc.rs`).
+    Param(u16, u8),
 }
 
 /// Plays `note` on a firmware in the emulated machine: boots it for 3 s, selects `program` (a MIDI program change on `channel`) if given, does the panel `steps`, holds
@@ -183,6 +186,13 @@ pub fn emulator_note(firmware: &[u8], channel: u8, program: Option<u8>, steps: &
                 m.key(id, true);
                 run(&mut m, 0.15, None);
                 m.key(id, false);
+            }
+            Step::Param(param, value) => {
+                let param = param.min(155);
+                for b in [0xF0, 0x43, 0x10 | (channel & 15), (param >> 7) as u8, (param & 127) as u8, value & 127, 0xF7] {
+                    m.midi_in(b);
+                    run(&mut m, 0.0004, None); // 31250 baud: a byte is 0.32 ms
+                }
             }
         }
         run(&mut m, 1.2, None);

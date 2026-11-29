@@ -4,7 +4,7 @@ Add a bullet whenever a change lands. Newest first.
 
 ## Unreleased
 
-- 2026-11-29 (core example, docs): `stockvoice` prints a stock preset's fields; the two presets whose port does not match (6 and 128) are the two with fixed-frequency operators, the part of `fm6` never measured.
+- 2026-11-29 (core, examples, docs): **stock presets 6 and 128 'not matching' their port is mostly the measurement**: `stockvoice` prints a preset's fields, `stockfixed` and the new `verify::Step::Param` (a SysEx parameter write) switch their fixed-frequency operators to ratio mode on both sides, which changes neither result; preset 6 is a beating detuned piano (2.0 dB by RMS where the fundamental read 8), preset 128 a sweep (level within 0.4 dB).
 - 2026-11-29 (host): the showcase worker's stop test spawns its worker at normal priority (a loaded Mac held a nice-19 worker's stop off for over 10 s); the app's workers keep nice 19 and, on Linux, idle scheduling.
 - 2026-11-29 (core, host): **`.syx` banks load into the SOUND preview** from FILES (DX7 32-voice bulk and single-voice dumps, checksummed, bounded; `fm6::parse_syx`, `fm1ntt_syx_voices`). Tested; not heard.
 - 2026-11-29 (core): **glide in `fm6`** (the GLOBAL group's GLIDE now reaches the 6-operator engine too: a new note slides from the last one in the log domain); off, the output is unchanged bit for bit. Tested; not heard.
