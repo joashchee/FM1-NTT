@@ -4,6 +4,7 @@ Add a bullet whenever a change lands. Newest first.
 
 ## Unreleased
 
+- 2026-11-30 (host): **a play screen for Solo**: with no firmware heard, the FM-1's screen shows the voice (name, algorithm, feedback, the six operators' levels and ratios), a page of the voice list and the voices sounding. `--screenshot --preview` with no firmware now shows Solo, as Start on SOUND does. The SOUND preview's hint no longer names the old note-row keys.
 - 2026-11-30 (core, host): **the fm6 preview takes its notes from the lock-free queue** (`fm1ntt_fm6_render_events`), as an instrument does: each note at its own frame, no lock with the UI. **`scripts/sanitize.sh`**: the host's full self-test under ASan and UBSan in Debian 12 under Docker (ok, no report).
 - 2026-11-30 (host): **benchmark workload 5**: the firmware windows play a fixed input script (notes, a chord, an encoder click, a MIDI note) by the emulated clock instead of idling, so platforms time the same firmware playing the same notes; `fw.*` lines of workload 4 no longer compare.
 - 2026-11-29 (host): **the FM-1's address map named in the panels**: MEMORY names what its first row is (vector table, boot info and mailbox, bootloader, staged updater) and a step on CPU names where the pc landed (also the peripheral blocks, the cache ways and the mask ROM), from `docs/HARDWARE.md`.

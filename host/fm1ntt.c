@@ -2042,6 +2042,37 @@ static void scope_fill(const App *a, UiState *u) {
     }
 }
 
+/* The play screen's data (Solo, no firmware heard): the chosen voice's algorithm, feedback and operators from its packed bytes, and a page of the voice list. */
+static void play_fill(App *a, UiState *u, int use_lock) {
+    u->play_on = a->pv_on && a->pv_solo && a->pv_n > 0 && !u->playing;
+    if (!u->play_on) return;
+    u->play_inst = a->inst != NULL;
+    if (use_lock) lock(a);
+    u->play_sounding = a->inst ? 0 : a->pv ? (int)fm1ntt_fm6_sounding(a->pv) : 0;
+    if (use_lock) unlock(a);
+    int fm6v = !a->inst && a->pv_sel >= 0 && a->pv_sel < a->pv_n;
+    if (fm6v) {
+        const uint8_t *v = a->pv_voices[a->pv_sel];
+        u->play_alg = (v[110] & 31) + 1; u->play_fb = v[111] & 7;
+        for (int k = 0; k < 6; k++) {                                     /* OP1 is the last 17 bytes of the six (the DX7's packed order runs OP6 to OP1) */
+            const uint8_t *o = v + (5 - k) * 17;
+            int coarse = (o[15] >> 1) & 31, fine = o[16] > 99 ? 99 : o[16], fixed = o[15] & 1;
+            u->play_level[k] = o[14] > 99 ? 99 : o[14];
+            if (fixed) snprintf(u->play_ratio[k], sizeof u->play_ratio[k], "F %.0f", pow(10.0, (double)(coarse & 3) + fine / 100.0));   /* the DX7's fixed mode: 10^(coarse mod 4) Hz times 10^(fine/100) */
+            else { int r100 = (coarse ? coarse * 100 : 50) * (100 + fine) / 100; snprintf(u->play_ratio[k], sizeof u->play_ratio[k], "%d.%02d", r100 / 100, r100 % 100); }
+        }
+    }
+    int n = a->pv_n, first = a->pv_sel - 3;
+    if (first > n - 7) first = n - 7;
+    if (first < 0) first = 0;
+    u->play_list_first = first; u->play_list_sel = a->pv_sel; u->play_list_n = 0;
+    for (int i = first; i < n && u->play_list_n < 7; i++) {
+        char *d = u->play_list[u->play_list_n++];
+        if (fm6v || !a->inst) { int k = 0; for (int j = 118; j < 128 && k < 10; j++) { int ch = a->pv_voices[i][j]; d[k++] = ch >= 32 && ch < 127 ? (char)ch : ' '; } d[k] = 0; }
+        else snprintf(d, 12, "PROGRAM %d", i + 1);
+    }
+}
+
 /* ---- the UI state, from the app and the core --------------------------------------------------------------------------- */
 static void fill_ui(App *a, UiState *u, int use_lock) {
     memset(u, 0, sizeof *u);
@@ -2113,6 +2144,7 @@ static void fill_ui(App *a, UiState *u, int use_lock) {
     u->level_l = a->level_l; u->level_r = a->level_r; u->peak_l = a->peak_l; u->peak_r = a->peak_r;
     u->pv_factory = a->inst ? 2 : a->pv_factory; u->pv_solo = a->pv_solo; u->pv_on = a->pv_on; u->pv_n = a->pv_n; u->pv_sel = a->pv_sel; u->pv_oct = a->pv_oct;
     pv_name(a, u->pv_name, sizeof u->pv_name);
+    play_fill(a, u, use_lock);
     u->ed_on = a->ed_on && a->inst != NULL;
     if (u->ed_on) {                                               /* (the instrument is read under the audio lock: the callback renders it) one whole page of the group, the chosen row marked (nothing scrolls) */
         if (use_lock) lock(a);
@@ -4597,6 +4629,22 @@ static int selftest(void) {
     }
     CHECK(px_addr_name(0x01C7FE10u) && !strcmp(px_addr_name(0x01C7FE10u), "VECTOR TABLE") && px_addr_name(0x01C7FDFFu) && !strcmp(px_addr_name(0x01EEF004u), "INTERRUPT CONTROLLER")
           && !strcmp(px_addr_name(0x00050040u), "GPIO PORTS A-H") && !px_addr_name(0x01C00000u) && !px_addr_name(0x02000120u) && !strcmp(px_addr_name(0xFFC00404u), "MASK ROM"));   /* the map's names (docs/HARDWARE.md) */
+    {   /* the play screen: in Solo the FM-1's screen shows the voice (its name, algorithm, operators) and a page of the list; off Solo it is the LCD */
+        int k_on = a.pv_on, k_solo = a.pv_solo, k_n = a.pv_n, k_sel = a.pv_sel;
+        uint8_t keep0[128]; memcpy(keep0, a.pv_voices[0], 128);
+        a.pv_n = 9; a.pv_sel = 8; a.pv_on = 1; a.pv_solo = 1;
+        memset(a.pv_voices[8], 0, 128); a.pv_voices[8][110] = 4; a.pv_voices[8][111] = 6; memcpy(a.pv_voices[8] + 118, "TEST BELLS", 10);
+        a.pv_voices[8][5 * 17 + 14] = 99; a.pv_voices[8][5 * 17 + 15] = 2 << 1; a.pv_voices[8][5 * 17 + 16] = 50;   /* OP1: level 99, ratio 2 x 1.5 */
+        a.pv_voices[8][0 * 17 + 15] = 1 | (2 << 1); a.pv_voices[8][0 * 17 + 16] = 0;                                     /* OP6: fixed, 100 Hz */
+        fill_ui(&a, ui, 0);
+        CHECK(ui->play_on && ui->play_alg == 5 && ui->play_fb == 6 && ui->play_level[0] == 99 && !strcmp(ui->play_ratio[0], "3.00") && !strcmp(ui->play_ratio[5], "F 100"));
+        CHECK(ui->play_list_n == 7 && ui->play_list_first == 2 && ui->play_list_sel == 8 && !strcmp(ui->play_list[6], "TEST BELLS"));
+        static uint32_t cv[PX_W * PX_H]; px_draw(cv, MODE_STANDARD, ui);
+        int lit = 0; for (int y = 22; y < 36; y++) for (int x = 6; x < 120; x++) lit += cv[y * PX_W + x] == (0xFF000000u | C_TEXT) || cv[y * PX_W + x] == C_TEXT;
+        CHECK(lit > 50);                                                                                                  /* the name, drawn at 2x where the LCD would be */
+        a.pv_solo = 0; fill_ui(&a, ui, 0); CHECK(!ui->play_on);
+        a.pv_on = k_on; a.pv_solo = k_solo; a.pv_n = k_n; a.pv_sel = k_sel; memcpy(a.pv_voices[0], keep0, 128);
+    }
     {   /* SOUND's scope windows: R1 + right widens (23, 93, 186 ms, then back), each column the band of its samples */
         int ed = a.ed_on; a.ed_on = 0; a.panel = PANEL_SOUND; a.scope_win = 0;
         for (int i = 0; i < SCOPE_RING; i++) a.scope_ring[i] = (int16_t)(i % 2 ? 1000 : -1000);
@@ -5623,7 +5671,7 @@ int main(int argc, char **argv) {
             for (int i = 0; i < 60; i++) fm1ntt_render(a.m, pcm, 1024, MAX_INSNS_PER_BUFFER);
         }
         if (inst_opt && inst_load(&a, inst_opt) == 0) { a.panel = PANEL_SOUND; preview_opt = 1; }
-        if (preview_opt && a.pv_n) a.pv_on = 1;
+        if (preview_opt && a.pv_n) { a.pv_on = 1; a.pv_solo = !fm1ntt_loaded(a.m); }   /* as Start on SOUND does: no firmware, the engine plays alone (Solo) */
         fill_ui(&a, &u, 0);
         px_draw(canvas, a.mode, &u);
         SDL_Surface *s = SDL_CreateRGBSurfaceFrom(canvas, PX_W, PX_H, 32, PX_W * 4, 0xFF0000, 0xFF00, 0xFF, 0xFF000000);

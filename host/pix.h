@@ -289,6 +289,13 @@ typedef struct {
     int pv_solo;                       /* the machine is stopped, only the engine plays */
     int pv_on, pv_n, pv_sel, pv_oct;   /* the preview: on, voices found, the chosen one, the octave */
     char pv_name[PX_NAME];
+    /* the play screen: in Solo the FM-1's screen shows the instrument instead of a firmware (no firmware runs then) */
+    int play_on;                       /* draw it */
+    int play_alg, play_fb, play_sounding, play_inst;   /* the voice's algorithm 1-32 and feedback 0-7 (0 when not an fm6 voice), voices sounding, an instrument package */
+    int play_level[6];                 /* OP1..OP6 output level 0-99 */
+    char play_ratio[6][8];             /* "1.00", "F 440" */
+    char play_list[7][12];             /* the voices around the chosen one, play_list_sel the chosen row */
+    int play_list_n, play_list_sel, play_list_first;
     /* the instrument editor (SOUND, B on a loaded instrument): one page of the group's parameters, the chosen row marked */
     int ed_on, ed_n, ed_sel, ed_page, ed_pages, ed_total, ed_dirty, ed_group, ed_groups;
     char ed_title[PX_NAME], ed_inst[PX_NAME];
@@ -816,7 +823,7 @@ static inline void px_panel_sound(uint32_t *c, PxRect r, const UiState *u, int n
         px_text(c, x, r.y + 338, line, C_TEXT, 1, w);
         snprintf(line, sizeof line, "OCTAVE %+d  %s", u->pv_oct, u->pv_factory == 2 ? "INSTRUMENT" : u->pv_factory ? "BUILT-IN" : "FIRMWARE");
         px_text(c, x, r.y + 350, line, C_TEXT, 1, w);
-        px_wrap(c, x, r.y + 364, narrow ? "UP DOWN VOICE  LEFT RIGHT OCTAVE  Y B A X PLAY" : "UP DOWN: VOICE   LEFT RIGHT: OCTAVE   Y B A X: C E G C (KEYBOARD ZSXDC...)", C_DIM, w, 3);
+        px_wrap(c, x, r.y + 364, narrow ? "UP DOWN VOICE  LEFT RIGHT OCTAVE  Y B A X PLAY" : "UP DOWN: VOICE   LEFT RIGHT: OCTAVE   Y B A X: C E G C", C_DIM, w, 3);
     }
 }
 
@@ -1195,6 +1202,39 @@ static inline void px_panel_compare(uint32_t *c, PxRect r, const UiState *u) {
     px_text(c, x, r.y + 450, "ITS SCREEN AT 2X", C_DIM, 1, w);
 }
 
+/* The play screen, 240 x 240 at the top left of c (then scaled with the FM-1's screen): what Solo plays, with no firmware. */
+static inline void px_play_screen(uint32_t *c, const UiState *u) {
+    PxRect all = {0, 0, FM_W, FM_H};
+    px_rect(c, all, C_BG);
+    char line[48];
+    px_rect(c, (PxRect){0, 0, FM_W, 14}, C_PANEL);
+    snprintf(line, sizeof line, "SOLO  %d/%d  OCT %+d", u->pv_sel + 1, u->pv_n, u->pv_oct);
+    px_text(c, 4, 4, line, C_HEAD, 1, FM_W - 8);
+    snprintf(line, sizeof line, "%d", u->play_sounding);
+    px_text(c, FM_W - 4 - px_text_w(line, 1), 4, line, u->play_sounding ? C_OK : C_DIM, 1, 0);
+    px_text(c, 6, 22, u->pv_name[0] ? u->pv_name : "-", C_TEXT, 2, FM_W - 12);
+    if (u->play_alg > 0) {
+        snprintf(line, sizeof line, "ALGORITHM %d  FEEDBACK %d", u->play_alg, u->play_fb);
+        px_text(c, 6, 42, line, C_DIM, 1, FM_W - 12);
+        for (int k = 0; k < 6; k++) {                               /* OP1 first: its level as a bar, its frequency */
+            int y = 56 + k * 12;
+            snprintf(line, sizeof line, "OP%d", k + 1);
+            px_text(c, 6, y, line, C_DIM, 1, 0);
+            px_meter(c, (PxRect){30, y, 150, 7}, u->play_level[k] * 100 / 99, u->play_level[k] ? C_OK : C_DIM);
+            px_text(c, 186, y, u->play_ratio[k], C_TEXT, 1, FM_W - 190);
+        }
+    } else px_text(c, 6, 42, u->play_inst ? "AN INSTRUMENT PACKAGE" : "", C_DIM, 1, FM_W - 12);
+    int ly = 132;
+    px_rect(c, (PxRect){4, ly - 4, FM_W - 8, 1}, C_FRAME);
+    for (int i = 0; i < u->play_list_n && i < 7; i++) {
+        int y = ly + i * 12, sel = u->play_list_first + i == u->play_list_sel;
+        if (sel) px_rect(c, (PxRect){4, y - 2, FM_W - 8, 11}, C_SEL);
+        snprintf(line, sizeof line, "%3d %s", u->play_list_first + i + 1, u->play_list[i]);
+        px_text(c, 8, y, line, sel ? C_HEAD : C_TEXT, 1, FM_W - 16);
+    }
+    px_text(c, 6, FM_H - 12, "UP DOWN VOICE  LEFT RIGHT OCT", C_DIM, 1, FM_W - 12);
+}
+
 /* Draws the whole window into c (PX_W x PX_H ARGB): the FM-1's screen first, then the carousel and the current panel around it. */
 static inline void px_draw(uint32_t *c, int mode, const UiState *u) {
     if (u->playing) mode = MODE_ZOOMED;                          /* a demo plays at 2x whatever the layout was */
@@ -1207,7 +1247,14 @@ static inline void px_draw(uint32_t *c, int mode, const UiState *u) {
             for (int dy = 0; dy < s; dy++)
                 for (int dx = 0; dx < s; dx++) c[(y * s + dy) * PX_W + x * s + dx] = v;
         }
-    if (!u->fb_valid) px_text(c, 8, 8, "NO SIGNAL", C_DIM, 1, 0);
+    if (u->play_on && !u->playing) {                           /* Solo: the screen is the instrument's (drawn at 1x, then scaled like the LCD) */
+        static uint32_t ps[PX_W * PX_H];
+        px_play_screen(ps, u);
+        for (int y = FM_H - 1; y >= 0; y--)
+            for (int x = FM_W - 1; x >= 0; x--)
+                for (int dy = 0; dy < s; dy++)
+                    for (int dx = 0; dx < s; dx++) c[(y * s + dy) * PX_W + x * s + dx] = ps[y * PX_W + x];
+    } else if (!u->fb_valid) px_text(c, 8, 8, "NO SIGNAL", C_DIM, 1, 0);
     if (u->playing) { PxRect pp[2]; px_panel_rects(MODE_ZOOMED, pp); px_rect(c, pp[0], C_BG); if (u->cmp_on) px_panel_compare(c, pp[0], u); else px_panel_player(c, pp[0], u); return; }
     int narrow = mode == MODE_ZOOMED, p = u->panel >= 0 && u->panel < PANEL_COUNT ? u->panel : 0;
     PxRect pr[2], cr = px_content_rect(mode);
