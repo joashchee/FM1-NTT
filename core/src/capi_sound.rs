@@ -176,6 +176,24 @@ pub unsafe extern "C" fn fm1ntt_factory_voices(out: *mut u8, max: usize) -> usiz
     n
 }
 
+/// The packed voices (128 bytes each) in a `.syx` file's DX7 bulk and single-voice dumps (`fm6::parse_syx`), written one after another into `out`, at most `max`; the count
+/// (0 when there are none or `bytes` / `out` is null).
+///
+/// # Safety
+/// `bytes` points at `len` readable bytes and `out` has room for `128 * max`.
+#[no_mangle]
+pub unsafe extern "C" fn fm1ntt_syx_voices(bytes: *const u8, len: usize, out: *mut u8, max: usize) -> usize {
+    if bytes.is_null() || out.is_null() {
+        return 0;
+    }
+    let v = crate::fm6::parse_syx(std::slice::from_raw_parts(bytes, len));
+    let n = v.len().min(max);
+    for (i, b) in v.iter().take(n).enumerate() {
+        std::ptr::copy_nonoverlapping(b.as_ptr(), out.add(i * 128), 128);
+    }
+    n
+}
+
 /// The packed voices (128 bytes each) in the banks of the `.fwsc` package at `pkg`, written one after another into `out`, at most `max` of them; the count (0 when it is not a package
 /// or holds no bank of 8 voices in a row: `fm1ntt_error` says which).
 ///

@@ -525,6 +525,26 @@ static void open_instrument(App *a, const char *path) {
     lock(a); a->pv_solo = !fm1ntt_loaded(a->m); unlock(a);
     if (a->inst && fm1ntt_inst_ui_pages(a->inst) > 0) { a->ed_on = 1; a->ed_group = ED_FX0 + (int)fm1ntt_inst_fx_count(a->inst); a->ed_sel = 0; }   /* a package with a screen opens on it */
 }
+/* A .syx file in FILES: its DX7 bulk and single-voice dumps become the SOUND preview's voices (fm6, the stock model), as a firmware's banks do; the preview opens on SOUND. */
+static int open_syx(App *a, const char *path) {
+    size_t n = 0;
+    char why[96];
+    struct stat st;
+    if (stat(path, &st) != 0 || st.st_size <= 0 || st.st_size > (1 << 20)) { say(a, 3, "That .syx file is empty or over 1 MB", NULL); return -1; }
+    uint8_t *b = read_file(path, &n, why, sizeof why);
+    if (!b) { say(a, 3, "Cannot read %s", why); return -1; }
+    static uint8_t v[PV_MAX * 128];
+    size_t got = fm1ntt_syx_voices(b, n, v, PV_MAX);
+    free(b);
+    if (!got) { say(a, 3, "No DX7 voices in that file (a 32-voice bank or single-voice dumps, checksums right)", NULL); return -1; }
+    pv_set(a, v, (int)got);
+    a->panel = PANEL_SOUND;
+    a->pv_on = 1;
+    lock(a); a->pv_solo = !fm1ntt_loaded(a->m); unlock(a);
+    char t[64]; snprintf(t, sizeof t, "%d voices from the file: up and down pick one", (int)got);
+    say(a, 1, "%s", t);
+    return 0;
+}
 static const char *g_stamp_override;   /* Rec demo fixes the stamp in what the tour writes, so two recordings are the same */
 static void stamp(char *out, size_t n) {
     if (g_stamp_override) { snprintf(out, n, "%s", g_stamp_override); return; }
@@ -743,7 +763,7 @@ static int add_dir(FileEnt *out, int n, const char *dir, int bundled) {
         if (e->d_name[0] == '.') continue;
         snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
         if (bundled && is_dir(p)) { if (strcmp(e->d_name, "source") && strcmp(e->d_name, "docs")) n = add_dir(out, n, p, bundled); continue; }   /* one folder a family */
-        if ((has_ext(e->d_name, ".fwsc") || has_ext(e->d_name, ".bin") || has_ext(e->d_name, ".fm1i")) && is_file(p) && strlen(e->d_name) < PX_NAME - 4 && strlen(p) < sizeof out->path) {
+        if ((has_ext(e->d_name, ".fwsc") || has_ext(e->d_name, ".bin") || has_ext(e->d_name, ".fm1i") || (!bundled && has_ext(e->d_name, ".syx"))) && is_file(p) && strlen(e->d_name) < PX_NAME - 4 && strlen(p) < sizeof out->path) {
             struct stat sb;
             long long size = stat(p, &sb) == 0 ? (long long)sb.st_size : -1;
             int dup = 0;                  /* the same file twice (a pack repository carries a built copy of its own folders) */
@@ -1419,6 +1439,7 @@ static void act(App *a, int act) {
             if (a->file_sel < a->nfiles) {
                 const char *p = a->fpaths[a->file_sel];
                 if (has_ext(p, ".fm1i")) open_instrument(a, p);
+                else if (has_ext(p, ".syx")) open_syx(a, p);
                 else load_start(a, p, has_ext(p, ".bin"), FM1_ENTRY_FELUCCA);
             }
         }
@@ -4327,6 +4348,28 @@ static int selftest(void) {
             a.fl_dirty = 1; act(&a, A_Y); CHECK(a.confirm == CF_DELETE); act(&a, A_OK);
             CHECK(!is_file(vp) && !a.fl_dirty && a.nfiles == 3);                                           /* forgotten, and not to be written back */
             snprintf(a.fl_sha, sizeof a.fl_sha, "%s", keep_sha); unlink(vbad);
+        }
+        {   /* a .syx bank in the firmware folder: listed, and A makes its voices the SOUND preview's */
+            char fd[300], sp3[400], bp3[400];
+            sub_path(fd, sizeof fd, "firmware", NULL);
+            uint8_t fv[8 * 128]; size_t nf = fm1ntt_factory_voices(fv, 8);
+            static uint8_t bulk[4104];
+            bulk[0] = 0xF0; bulk[1] = 0x43; bulk[2] = 0; bulk[3] = 9; bulk[4] = 0x20; bulk[5] = 0;
+            uint32_t sum = 0;
+            for (int k = 0; k < 4096; k++) { bulk[6 + k] = fv[(k / 128 % (nf ? nf : 1)) * 128 + k % 128]; sum += bulk[6 + k]; }
+            bulk[4102] = (uint8_t)((128 - (sum & 0x7F)) & 0x7F); bulk[4103] = 0xF7;
+            snprintf(sp3, sizeof sp3, "%s/bank.syx", fd); write_atomic(sp3, bulk, sizeof bulk);
+            snprintf(bp3, sizeof bp3, "%s/broken.syx", fd); write_atomic(bp3, bulk, 2000);
+            scan_files(&a);
+            int si = -1, bi = -1;
+            for (int k = 0; k < a.nfiles; k++) { if (!strcmp(a.files[k], "bank.syx")) si = k; if (!strcmp(a.files[k], "broken.syx")) bi = k; }
+            CHECK(si >= 0 && bi >= 0 && nf == 8);
+            a.panel = PANEL_FILES; a.file_sel = bi; act(&a, A_OK);
+            CHECK(a.panel == PANEL_FILES && a.msg_style == 3);                                         /* a cut file: refused with a reason, nothing changes */
+            a.file_sel = si; act(&a, A_OK);
+            CHECK(a.panel == PANEL_SOUND && a.pv_on && a.pv_n == 32 && !a.pv_factory && a.pv != NULL && a.msg_style == 1);
+            { char nm[16]; pv_name(&a, nm, sizeof nm); CHECK(!strcmp(nm, "SINE")); }
+            a.pv_on = 0; unlink(sp3); unlink(bp3);
         }
         scan_files(&a);
         CHECK(a.nfiles == 3);

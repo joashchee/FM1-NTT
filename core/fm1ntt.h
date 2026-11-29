@@ -82,6 +82,7 @@ size_t fm1ntt_package_voices(const uint8_t *pkg, size_t len, uint8_t *out, size_
 fm1ntt_fm6 *fm1ntt_fm6_new(double sample_rate, const uint8_t *voice128);                    /* a packed DX7 voice (128 bytes) or NULL for a plain sine; NULL on failure */
 void fm1ntt_fm6_free(fm1ntt_fm6 *h);
 int fm1ntt_fm6_set_voice_sysex(fm1ntt_fm6 *h, const uint8_t *bytes, size_t len);           /* a 163-byte DX7 single-voice dump; 0 ok, -1 */
+size_t fm1ntt_syx_voices(const uint8_t *bytes, size_t len, uint8_t *out, size_t max);     /* the packed voices of a .syx file's DX7 bulk and single-voice dumps (at most max, 128 bytes each); the count */
 void fm1ntt_fm6_set_model(fm1ntt_fm6 *h, int output, int pot, int tuning, int dtun);       /* output 0 msfa 1 Felucca 2 stock (pot 0..1023); tuning 0 msfa 1 Felucca (dtun) 2 stock */
 void fm1ntt_fm6_note_on(fm1ntt_fm6 *h, int note, int velocity);
 void fm1ntt_fm6_note_off(fm1ntt_fm6 *h, int note);

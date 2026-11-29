@@ -644,6 +644,48 @@ pub fn parse_vced_sysex(bytes: &[u8]) -> Option<[u8; 156]> {
     Some(unpack_patch(&pack_patch(&p)))
 }
 
+/// The most a `.syx` file may be read as: 1 MiB (a 32-voice bulk dump is 4,104 bytes), and the most voices taken from one (8 banks).
+pub const SYX_MAX_BYTES: usize = 1 << 20;
+pub const SYX_MAX_VOICES: usize = 256;
+
+/// The packed voices (128 bytes each, as a bank holds them) in a `.syx` file's System Exclusive messages: every DX7 32-voice bulk dump
+/// (`F0 43 0n 09 20 00`, 4,096 bytes of voices, a checksum, `F7`) gives its 32, and every single-voice dump (`F0 43 0n 00 01 1B`, 155 bytes) gives one, in file order.
+/// A message whose framing, data bytes or checksum is wrong is skipped (others may still be good); a file over `SYX_MAX_BYTES` gives nothing, and no more than
+/// `SYX_MAX_VOICES` are taken. Every voice goes through `unpack_patch` / `pack_patch`, so each field that indexes a table is clamped as a bank voice is.
+pub fn parse_syx(bytes: &[u8]) -> Vec<[u8; 128]> {
+    let mut out = Vec::new();
+    if bytes.len() > SYX_MAX_BYTES {
+        return out;
+    }
+    let mut i = 0;
+    while i < bytes.len() && out.len() < SYX_MAX_VOICES {
+        if bytes[i] != 0xF0 {
+            i += 1;
+            continue;
+        }
+        let end = match bytes[i + 1..].iter().position(|&b| b == 0xF7) {
+            Some(k) => i + 1 + k,
+            None => break,
+        };
+        let msg = &bytes[i..=end];
+        i = end + 1;
+        if msg.len() == 4104 && msg[1] == 0x43 && msg[2] & 0xF0 == 0 && msg[3] == 0x09 && msg[4] == 0x20 && msg[5] == 0x00 {
+            let data = &msg[6..6 + 4096];
+            let sum: u32 = msg[6..6 + 4097].iter().map(|&b| u32::from(b)).sum();
+            if data.iter().all(|&b| b <= 0x7F) && sum & 0x7F == 0 {
+                for v in data.chunks_exact(128).take(SYX_MAX_VOICES - out.len()) {
+                    let mut packed = [0u8; 128];
+                    packed.copy_from_slice(v);
+                    out.push(pack_patch(&unpack_patch(&packed)));
+                }
+            }
+        } else if let Some(p) = parse_vced_sysex(msg) {
+            out.push(pack_patch(&p));
+        }
+    }
+    out
+}
+
 /// One operator of a voice as the DX7's panel names the fields (byte `n` of its 21 in the unpacked patch is noted on each).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct PatchOperator {
@@ -1319,6 +1361,45 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_syx_file_gives_its_bulk_and_single_voices_and_refuses_damage() {
+        let voices = crate::factory::voices();
+        // a 32-voice bulk dump of the factory voices, repeated to 32
+        let mut data = Vec::new();
+        for k in 0..32 {
+            data.extend_from_slice(&voices[k % voices.len()]);
+        }
+        let sum: u32 = data.iter().map(|&b| u32::from(b)).sum();
+        let mut bulk = vec![0xF0, 0x43, 0x00, 0x09, 0x20, 0x00];
+        bulk.extend_from_slice(&data);
+        bulk.push(((128 - (sum & 0x7F)) & 0x7F) as u8);
+        bulk.push(0xF7);
+        let single = vced_sysex(&unpack_patch(&voices[3]), 0);
+        let mut file = b"junk".to_vec();
+        file.extend_from_slice(&bulk);
+        file.extend_from_slice(&single);
+        let got = parse_syx(&file);
+        assert_eq!(got.len(), 33);
+        assert_eq!(voice_name(&unpack_patch(&got[0])), voice_name(&unpack_patch(&voices[0])));
+        assert_eq!(unpack_patch(&got[32]), unpack_patch(&voices[3]));
+        // a bad checksum drops that message only; a cut message, a file too big: nothing from them
+        let mut bad = bulk.clone();
+        bad[4102] ^= 1;
+        bad.extend_from_slice(&single);
+        assert_eq!(parse_syx(&bad).len(), 1);
+        assert!(parse_syx(&bulk[..2000]).is_empty());
+        assert!(parse_syx(&vec![0xF0; SYX_MAX_BYTES + 1]).is_empty());
+        // never more than the cap, whatever the file
+        let many: Vec<u8> = (0..20).flat_map(|_| bulk.clone()).collect();
+        assert_eq!(parse_syx(&many).len(), SYX_MAX_VOICES);
+        // random bytes never panic
+        let mut x = 0x1234_5678u32;
+        for _ in 0..200 {
+            let junk: Vec<u8> = (0..5000).map(|_| { x ^= x << 13; x ^= x >> 17; x ^= x << 5; (x >> 24) as u8 }).collect();
+            let _ = parse_syx(&junk);
+        }
+    }
 
     #[test]
     fn glide_slides_from_the_last_note_to_the_next_and_off_changes_nothing() {

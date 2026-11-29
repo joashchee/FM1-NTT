@@ -4,6 +4,7 @@ Add a bullet whenever a change lands. Newest first.
 
 ## Unreleased
 
+- 2026-11-29 (core, host): **`.syx` banks load into the SOUND preview** from FILES (DX7 32-voice bulk and single-voice dumps, checksummed, bounded; `fm6::parse_syx`, `fm1ntt_syx_voices`). Tested; not heard.
 - 2026-11-29 (core): **glide in `fm6`** (the GLOBAL group's GLIDE now reaches the 6-operator engine too: a new note slides from the last one in the log domain); off, the output is unchanged bit for bit. Tested; not heard.
 - 2026-11-29 (host): the vendored `r3i6nos_report.h` follows r3i6nos's newer copy (its shared progress API, `r3_report_steps` / `r3_report_at`; this app keeps its own progress box for now). Self-test passes.
 - 2026-11-29 (vendored, core tests, host): **the vendored fm1-emu is updated to upstream `3e94cf0`** (from `60645a5`, 207 commits): a three-way merge keeping this project's AArch64 JIT work, with upstream's hardware ISA fixes carried into it by hand where the held-register paths bypass upstream's helpers (register shifts of 32 and up, float NaNs). Upstream fixed both crashes this project had found. Two of `hwfacts`' three known differences are gone. The interpreter is about 10% slower on the M1, the JIT unchanged. The showcase worker's self-test no longer races a fast worker (a test-only hold, `FM1NTT_SHOWCASE_HOLD_MS`).
