@@ -673,10 +673,9 @@ pub fn parse_syx(bytes: &[u8]) -> Vec<[u8; 128]> {
             let data = &msg[6..6 + 4096];
             let sum: u32 = msg[6..6 + 4097].iter().map(|&b| u32::from(b)).sum();
             if data.iter().all(|&b| b <= 0x7F) && sum & 0x7F == 0 {
-                for v in data.chunks_exact(128).take(SYX_MAX_VOICES - out.len()) {
-                    let mut packed = [0u8; 128];
-                    packed.copy_from_slice(v);
-                    out.push(pack_patch(&unpack_patch(&packed)));
+                let room = SYX_MAX_VOICES - out.len();
+                for v in data.as_chunks::<128>().0.iter().take(room) {
+                    out.push(pack_patch(&unpack_patch(v)));
                 }
             }
         } else if let Some(p) = parse_vced_sysex(msg) {
