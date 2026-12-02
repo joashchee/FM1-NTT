@@ -45,7 +45,7 @@ is `docs/HARDWARE.md`; the decisions are `docs/ARCHITECTURE.md`; the licence lin
    pixel for pixel; **F1** toggles Standard (1x, panels right and below) and Zoomed (2x, one panel at the right).
    **Fn (raw button 16) turns the panel carousel** (MACHINE FILES CPU MEMORY CONSOLE MIDI SOUND MONITOR TOOLS), **L1+R1 open the menu** (the maintainer, 2026-11-16);
    Start pauses off MACHINE; the FM-1's own controls (notes, sticks, L1/L2/R2 modifiers: README) are the pad only on MACHINE. Only the app's folder is written (`firmware/ slots/ recordings/ screenshots/`), temp name then rename.
-   Text is the project's own 5 x 7 font; every text pair passes 4.5:1; nothing scrolls (a long list is whole pages). **Quit is how the app is left**
+   Text is the project's own 5 x 7 font (**not ANSIapps Mono**: the GUI is tuned to the R36S's small screen, not the ansiapps text mode; the maintainer, 2026-12-02); every text pair passes 4.5:1; nothing scrolls (a long list is whole pages). **Quit is how the app is left**
    (the main menu's Quit item, r3i6nos rule 17, 2026-11-19, and only that: not a TOOLS row, not a button, not Esc, the maintainer, 2026-11-20). Esc closes a menu or a question.
 7. **The r3i6nos port rules that are not about the theme** (`../r3i6nos/CLAUDE.md` 9 to 17, rule 8 excepted; refreshed 2026-11-20), all in pixels and in this repo. **15 (one nttplay) does not apply**: this app decodes no ansiapps format. **16 (app data on the data card) is done**: `base_dir`, `root_pick` and `r3i6nos-appdata`, every write and read under the folder they return. **17 (the input mapping) is rule 13 below.**
    a **Device report** (`fm1ntt --report [FIRMWARE]`, TOOLS > Device report -> `/roms/FM1-NTT/r36s-report.txt`, r3i6nos's grammar and shared

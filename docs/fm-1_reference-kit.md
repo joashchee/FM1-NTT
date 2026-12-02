@@ -280,6 +280,7 @@ For the R36S, use it as a portable FM-1 firmware preview device and MIDI sequenc
 - FM1 Open forum announcement: https://forum.m-vave.com/topic/4
 - Official FM1 Workbench: https://open.m-vave.com/fm1-workbench
 - FM-1 Firmware Hub: https://github.com/fabiomorena/fm1-custom-fw-hub
+- fm1-midi-bridge (MIDI bridge firmware, MIT own code, alpha; its `docs/hardware.md` is the best public note on the TRS MIDI IN and the USB ids): https://github.com/ForrestPanda/fm1-midi-bridge
 - FM-1 emulator project: https://github.com/topics/m-vave
 - FM1 Studio and Android emulator resources: https://github.com/cicloid/awesome-fm-1
 - Forlo Store FM-1 listing: https://www.aliexpress.com/item/1005012650197161.html
