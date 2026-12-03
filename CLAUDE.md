@@ -7,6 +7,10 @@ is `docs/HARDWARE.md`; the decisions are `docs/ARCHITECTURE.md`; the licence lin
 **`CHANGELOG.md`**: add a bullet whenever a change lands.
 **`ROADMAP.md`**: tick items in the same commit as the work, and say what is blocked and on what.
 
+## The ansiapps hub
+
+This app's entry is `../ansiapps-apps/apps/fm1ntt.md` (only this app's sessions write it). **Depends on:** FM1-NTT-Firmware-Pack (copies of the two firmware checkers; the copyleft tier), r3i6nos (port rules, input mapping, the vendored report header, `ports.conf`). fm1tastik depends on this app (the vendored wasm core and `audition.rs`'s script). Nothing else of another app's state is copied here. r3i6nos's `scripts/roadmap_effort.py` reads r3i6nos's roadmap whatever it is given: never quote its figures as this app's.
+
 ## Layout
 
 - `core/`: the Rust library (`machine`, `firmware`, `devices`, `capi`) and its C header `fm1ntt.h`, over the vendored `core/vendor/fm1-emu` (MIT; `VENDORED.md`).

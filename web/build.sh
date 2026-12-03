@@ -26,8 +26,10 @@ echo "== building the core for wasm32"
 # link args are repeated here and must match it. The module is checked below: it must contain neither $HOME nor $REPO.
 US=$'\x1f'
 export CARGO_ENCODED_RUSTFLAGS="-Clink-args=--export-table --growable-table${US}--remap-path-prefix=$HOME=/home/build${US}--remap-path-prefix=$REPO=/fm1ntt"
-(cd "$REPO/web/wasm" || exit 1; CARGO_TARGET_DIR="$REPO/build/web-wasm" cargo build --release --locked --target wasm32-unknown-unknown -q 2>&1 | grep -E "^(error|warning: unused)" -A8 || true)
+# A failed build must stop here: without this check a stale module from an earlier build was packaged as if it were new (found 2026-12-02: a lock file out of date for the vendored crates made --locked fail, and the old module was published under a fresh commit hash).
 built="$REPO/build/web-wasm/wasm32-unknown-unknown/release/fm1ntt_web.wasm"
+rm -f "$built"
+(cd "$REPO/web/wasm" || exit 1; CARGO_TARGET_DIR="$REPO/build/web-wasm" cargo build --release --locked --target wasm32-unknown-unknown -q 2>&1 | grep -E "^(error|warning: unused)" -A8 || true)
 [ -f "$built" ] || die "the build produced no module (run it without -q to see why: cd web/wasm && cargo build --release --target wasm32-unknown-unknown)"
 
 echo "== checking the module for the builder's paths"

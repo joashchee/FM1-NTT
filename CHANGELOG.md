@@ -4,6 +4,10 @@ Add a bullet whenever a change lands. Newest first.
 
 ## Unreleased
 
+## 0.3.0 (2026-12-03)
+
+- 2026-12-03 (web): **a failed web build now stops**: `web/build.sh` deletes the old module first, and `web/wasm/Cargo.lock` gains the missing `fm1-isa` line (the stale lock made `--locked` fail, and an earlier module could be packaged under a new commit's name). `scripts/check.sh` passes here.
+- 2026-12-03 (docs): **ansiapps hub refresh**: ROADMAP sections 0b (CI red since 2026-11-29) and 4j (two new small items), stale ports.conf, CI and pack-issues lines corrected, and the open-item counts recounted (the earlier figures were r3i6nos's: its script reads its own roadmap). `CLAUDE.md` names the hub file.
 - 2026-12-02 (docs): **Sister-app refresh**: ROADMAP section 4i, six rated items from reading the Pack, fm1tastik, Neumetik 0.33.1 and r3i6nos (nothing run); decided that FM1-NTT does not use ANSIapps Mono.
 - 2026-12-01 (docs): **fm1-midi-bridge as a reference, not a bundle**: a row on `firmware-watchlist.tsv` (v0.2.0), a "Left out" row in `docs/FIRMWARE-CATALOG.md` (not a synth; MIT code, closed Bluetooth libraries and a GPL loader in its packages; needs the radio), a section in `docs/HARDWARE.md` (the MIDI IN is IN only, the 26-pin budget, USB ids, a flash dump that differs from the dev wiki), and a link in the reference kit. Its MIT docs read, no source, nothing run.
 - 2026-11-30 (core, docs): **ground truth from the bundled firmwares**: their MIT source read beside their binaries; the parameter tables (names, ranges, defaults, value names, units) and name lists are found by `extract::find_param_tables` and `find_name_lists` (printed by `fwx`), tested against the source for all five (`core/tests/ground_truth.rs`); where each sits in `docs/PORTING-UI.md`.

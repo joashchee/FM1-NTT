@@ -1,6 +1,6 @@
 [package]
 name = "fm1ntt-core"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 license = "MIT"
 description = "FM1-NTT core: a sandbox for FM-1 firmware. Wraps the vendored fm1-emu crates (MIT) in a deterministic machine and a C API."
