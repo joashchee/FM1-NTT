@@ -32,9 +32,21 @@ else
     pkgs="$pkgs crossbuild-essential-arm64 libsdl2-dev:arm64"
     [ -n "$SMOKE" ] && pkgs="$pkgs qemu-user-static"
 fi
-apt-get update -qq
-# shellcheck disable=SC2086  # a list of package names
-apt-get install -y -qq --no-install-recommends $pkgs >/dev/null
+# The Debian mirror is sometimes slow or unreachable from a container: every fetch is retried, and the whole step again. Error-Mode=any makes an
+# index that did not download a failure here (plain apt-get update exits 0, and the install then says "Unable to locate package").
+apt_get() { apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=60 "$@"; }
+apt_deps() {
+    apt_get -o APT::Update::Error-Mode=any update -qq || return 1
+    # shellcheck disable=SC2086  # a list of package names
+    apt_get install -y -qq --no-install-recommends $pkgs >/dev/null
+}
+tries=1
+until apt_deps; do
+    [ "$tries" -lt 4 ] || die "could not download the build packages after $tries tries: check the network and run again"
+    echo "build-deb: the package download failed; trying again in $((tries * 20)) s" >&2
+    sleep "$((tries * 20))"
+    tries=$((tries + 1))
+done
 if [ -n "$NATIVE" ]; then
     CC=gcc STRIP=strip READELF=readelf
 else

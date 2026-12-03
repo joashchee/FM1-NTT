@@ -6,6 +6,7 @@ Add a bullet whenever a change lands. Newest first.
 
 ## 0.3.0 (2026-12-03)
 
+- 2026-12-03 (r36s): **the package build retries its downloads**: `apt-get` retries each fetch and the whole step up to four times, and a package index that did not download is an error there instead of a later "Unable to locate package".
 - 2026-12-03 (web): **a failed web build now stops**: `web/build.sh` deletes the old module first, and `web/wasm/Cargo.lock` gains the missing `fm1-isa` line (the stale lock made `--locked` fail, and an earlier module could be packaged under a new commit's name). `scripts/check.sh` passes here.
 - 2026-12-03 (docs): **ansiapps hub refresh**: ROADMAP sections 0b (CI red since 2026-11-29) and 4j (two new small items), stale ports.conf, CI and pack-issues lines corrected, and the open-item counts recounted (the earlier figures were r3i6nos's: its script reads its own roadmap). `CLAUDE.md` names the hub file.
 - 2026-12-02 (docs): **Sister-app refresh**: ROADMAP section 4i, six rated items from reading the Pack, fm1tastik, Neumetik 0.33.1 and r3i6nos (nothing run); decided that FM1-NTT does not use ANSIapps Mono.

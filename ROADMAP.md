@@ -15,7 +15,7 @@ measured (2026-11-17) the core is far too slow to play live (**0.24x real time a
 ## 0b. CI is red (found 2026-12-03 from GitHub's public API; the job logs need a login and were not read)
 
 - [~] [S] **The `check` job has failed on every push to `main` since `f5bae96` (2026-11-29; last green `87864be`, 2026-11-23).** Most likely cause: `web/wasm/Cargo.lock` lacks `fm1-isa` (the core gained it for CODE AT PC), so `--locked` refuses; the committed tree was confirmed to fail that here. The old `web/build.sh` hid it on a Mac by packaging the previous module. **Fixed in 0.3.0** (the lock line, and `web/build.sh` deletes the old module first); `scripts/check.sh` passes with it here (2026-12-03). Left: see CI go green on GitHub.
-- [ ] [S] **The `r36s` job fails now and then** (failed at `789ca54` and `41eca6a`, passed on `f5bae96`, `17417a4` and `acaa848`): cause not known (log not read). A local `r36s/build-deb.sh` on 2026-12-03 failed on timeouts from `deb.debian.org`, so a network fault is a guess; if the CI log says the same, retry `apt-get` in `r36s/package/build-deb.sh`.
+- [ ] [S] **The `r36s` job fails now and then** (failed at `789ca54` and `41eca6a`, passed on `f5bae96`, `17417a4` and `acaa848`): cause not known (log not read). A local `r36s/build-deb.sh` on 2026-12-03 failed on timeouts from `deb.debian.org`, so a network fault is a guess; **`apt-get` retries since 0.3.0** (`r36s/package/build-deb.sh`; whether it cures CI is not known until runs there say so).
 
 ## 1. Make firmware run
 
