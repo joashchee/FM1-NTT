@@ -4,6 +4,8 @@ Add a bullet whenever a change lands. Newest first.
 
 ## Unreleased
 
+## 0.3.1 (2026-12-12)
+
 - 2026-12-12 (web): **the web build exposes the instrument and catalog APIs** (asked for by fontastik's `.fm1i` preview): `web/build.sh` checks 25 more exports; `fm1ntt.js` gains `Engine.instrument`, `factoryInstrument`, `packageTier`, `sha256`, `catalog` and the `Instrument` and `Catalog` classes; two web tests. The wasm module itself is unchanged.
 - 2026-12-12 (docs): **FM-1 docs brought in step with the ansiapps FM-1 notes**: V15 has 12 voices and V16 20 voices and 8 parts (read), a unit result for USB MIDI and distorted USB audio, and the marked copy line in `docs/HARDWARE.md` and `docs/FM-1-MIDI.md`.
 
