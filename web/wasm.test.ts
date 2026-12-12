@@ -128,3 +128,65 @@ test('the standard audition runs in the module and passes a bundled firmware', o
   assert.throws(() => engine.audition(new Uint8Array(100)), /./);
   assert.throws(() => engine.audition(new Uint8Array(0)), /1 to/);
 });
+
+test('an instrument package loads, plays and refuses a bad file; the tier and the SHA-256 come from the core', opts, async () => {
+  const engine = await load(wasm!);
+  const text = readFileSync(new URL('../bundled-firmware/instruments/factory-voices.fm1i', import.meta.url));
+  assert.equal(engine.packageTier(text), 0);
+  assert.equal(engine.packageTier(new Uint8Array(100)), -1);
+  assert.equal(engine.sha256(Buffer.from('hello')), createHash('sha256').update('hello').digest('hex'));
+  assert.equal(engine.sha256(new Uint8Array(0)), createHash('sha256').update('').digest('hex'));
+  const inst = engine.instrument(text, 44100);
+  assert.equal(inst.name, 'Built-in voices');
+  assert.equal(inst.licence, 'MIT');
+  assert.ok(inst.voiceCount > 0);
+  inst.noteOn(60, 100);
+  let peak = 0;
+  for (let i = 0; i < 20; i++) for (const v of inst.render(512)) peak = Math.max(peak, Math.abs(v));
+  assert.ok(peak > 100, `the instrument made no sound (peak ${peak})`);
+  inst.allOff();
+  inst.midi(new Uint8Array([0x90, 64, 100]));
+  assert.ok(inst.render(256).length === 256);
+  assert.throws(() => inst.render(0), RangeError);
+  inst.free();
+  inst.free(); // twice is harmless
+  assert.throws(() => engine.instrument(new Uint8Array(100)), /./);
+  assert.throws(() => engine.instrument(new Uint8Array(0)), /1 to/);
+  const factory = engine.factoryInstrument(48000);
+  assert.ok(factory.voiceCount > 0);
+  factory.free();
+});
+
+test('a fm1tastik.json is read by the core: entries, releases, the tier, and a download is checked against its release', opts, async () => {
+  const engine = await load(wasm!);
+  const doc = JSON.stringify({
+    format: 'fm1tastik/1', claim: { code: 'k7Q2-M9XV-4HNE' }, listed: true,
+    firmware: [{
+      id: 'zither', name: 'ZITHER', summary: 'A plucked-string synth.', description: 'Strings.', author: { name: 'A. Maker', url: 'https://example.org' },
+      homepage: 'https://example.org/zither', source: 'https://github.com/example/zither', categories: ['synth', 'sequencer'], tags: ['plucked'],
+      hardware: { fm1: 'any' }, licence: { spdx: 'MIT', files: ['LICENSE'] }, needs: { assets: false },
+      releases: [{ version: '1.2.0', date: '2026-11-10', url: 'https://github.com/example/zither/releases/download/v1.2.0/ZITHER.fwsc',
+        sha256: createHash('sha256').update('hello').digest('hex'), size: 5 }],
+    }],
+  });
+  const cat = engine.catalog(Buffer.from(doc));
+  assert.equal(cat.count, 1);
+  const [e] = cat.entries();
+  assert.equal(e.id, 'zither');
+  assert.equal(e.name, 'ZITHER');
+  assert.deepEqual(e.categories, ['synth', 'sequencer']);
+  assert.equal(e.tier, 0);
+  assert.equal(e.latest, 0);
+  assert.equal(e.releases.length, 1);
+  assert.equal(e.releases[0].version, '1.2.0');
+  assert.equal(e.releases[0].size, 5);
+  assert.equal(cat.matches(0, 0, Buffer.from('hello')), true);
+  assert.equal(cat.matches(0, 0, Buffer.from('hellp')), false);
+  cat.free();
+  cat.free();
+  assert.throws(() => engine.catalog(Buffer.from('not json')), /./);
+  assert.throws(() => engine.catalog(new Uint8Array(0)), /1 to/);
+  const hidden = engine.catalog(Buffer.from(doc.replace('"listed":true', '"listed":false')));
+  assert.equal(hidden.count, 0);
+  hidden.free();
+});

@@ -3,6 +3,11 @@
 Researched 2026-11-16 from public pages; **nothing here was run, and none of it is verified against a unit.** It is the research
 `ROADMAP.md` section 1 starts from. Sources are named so each claim can be checked.
 
+
+**Copied from the ansiapps FM-1 notes, 2026-12-12; corrections go there first.** Stock firmware differs by version: **V15 has 12 voices, V16 has 20 voices and 8 parts**
+(read, not run). **On a unit, 2026-12-12 (the maintainer, an R36S with an FM-1):** USB MIDI works both ways; USB audio from the R36S to the FM-1 sounds
+distorted and noisy (cause not found), so listen through the FM-1's own jack or speaker.
+
 - **SoC:** JieLi AC791N (WL82), two 32-bit **pi32v2** cores (`awesome-fm-1`; `fm1-emu`'s README). A JieLi AC79 datasheet (AC7911B, v1.1,
   2021) describes a 32-bit RISC CPU but not its instruction set.
 - **Instruction set:** JieLi publishes no manual. `fm1-emu` recovered it from firmwares (its `isa/` and `docs/isa-notes.md`) and checked it
@@ -21,7 +26,7 @@ Researched 2026-11-16 from public pages; **nothing here was run, and none of it 
   oscillator that is a carrier or a modulator; the ALGORITHM encoder sets how they connect. EDIT turns the bottom keyboard into function
   selectors (the selected one's LED stays lit); pressing EDIT again returns to the main display.
   - **OP1-OP6:** a short press opens that operator's parameter page (the last page shown is kept per operator); a long press mutes it
-    (restored when the voice changes). **PIT:** the pitch envelope. **MONO / POLY:** one note, last-note priority / up to 12 voices.
+    (restored when the voice changes). **PIT:** the pitch envelope. **MONO / POLY:** one note, last-note priority / up to 12 voices on V15 (V16 is reported to have 20 voices and 8-part multitimbrality: one secondary source, M-VAVE's release notes not read; the emulated 016's voice count has not been tested).
   - **GLO:** algorithm, feedback, oscillator sync, transpose, voice template, rename and copy. *Init voice:* KNOB 1 clockwise resets every
     parameter. *Rename:* KNOB 2 clockwise opens the panel (OP1-OP5 pick or delete a character, KNOB 3 chooses it, SELECT confirms; KNOB 2
     counterclockwise cancels). *Copy voice:* KNOB 3 clockwise opens the voice panel (counterclockwise leaves), KNOB 4 picks the source,

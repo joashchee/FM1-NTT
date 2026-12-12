@@ -103,6 +103,49 @@ export class Engine {
     return new Machine(this);
   }
   /**
+   * A `.fm1i` instrument package (`core/src/capi_inst.rs`) ready to play at `rate` Hz (8000 to 192000). Throws an Error with the core's reason when it is not a
+   * package or its licence is off the allowlist. Sample files the package names are not available in the browser: a package that needs them loads without them.
+   */
+  instrument(bytes, rate = 44100) {
+    return new Instrument(this, bytes, rate);
+  }
+  /** The built-in voices as an instrument. */
+  factoryInstrument(rate = 44100) {
+    return new Instrument(this, null, rate);
+  }
+  /** `0` permissive (the MIT app may bundle it), `1` copyleft (the Pack only), `-1` not a package. Works on `.fm1i` text or a `.fwsc`. */
+  packageTier(bytes) {
+    const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    if (b.length === 0 || b.length > MAX_PACKAGE_BYTES) return -1;
+    const p = this.x.fm1ntt_wasm_alloc(b.length);
+    if (!p) throw new Error('the module refused an allocation');
+    try {
+      new Uint8Array(this.x.memory.buffer, p, b.length).set(b);
+      return this.x.fm1ntt_package_tier(p, b.length);
+    } finally {
+      this.x.fm1ntt_wasm_free(p, b.length);
+    }
+  }
+  /** The lower-case SHA-256 of `bytes`, computed by the core. */
+  sha256(bytes) {
+    const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    if (b.length > MAX_PACKAGE_BYTES) throw new Error(`at most ${MAX_PACKAGE_BYTES} bytes, this is ${b.length}`);
+    const p = this.x.fm1ntt_wasm_alloc(Math.max(b.length, 1)), o = this.x.fm1ntt_wasm_alloc(65);
+    try {
+      if (!p || !o) throw new Error('the module refused an allocation');
+      new Uint8Array(this.x.memory.buffer, p, b.length).set(b);
+      this.x.fm1ntt_sha256_hex(p, b.length, o);
+      return this.cstr(o);
+    } finally {
+      if (p) this.x.fm1ntt_wasm_free(p, Math.max(b.length, 1));
+      if (o) this.x.fm1ntt_wasm_free(o, 65);
+    }
+  }
+  /** Reads a `fm1tastik.json` (UTF-8, at most 64 KiB) with the core's own reader. Throws an Error with the reason when it is refused. */
+  catalog(bytes) {
+    return new Catalog(this, bytes);
+  }
+  /**
    * The standard audition of a `.fwsc` package (`core/src/audition.rs`): four notes, no wall clock, so the same firmware gives the same answer on any computer.
    * Returns `{ verdict: 'pass' | 'silent' | 'blank' | 'halted', colours, peak, rmsDb, active, emulatedMs, size, sha256, png }` (`png` a Uint8Array of the final screen),
    * or throws an Error with the core's reason when the file is not a package. It runs the whole script before it returns: call it in a Worker.
@@ -130,6 +173,142 @@ export class Engine {
       if (out) x.fm1ntt_wasm_free(out, OUT);
       if (png) x.fm1ntt_wasm_free(png, PNG_CAP);
     }
+  }
+}
+
+const MAX_CATALOG_BYTES = 64 << 10;
+const TEXT_CAP = 8192;
+
+/** A string the core writes into a buffer through `call(outPtr, cap)`, which returns the full length (the text is cut to `cap`). */
+function readText(engine, call, cap = TEXT_CAP) {
+  const x = engine.x, o = x.fm1ntt_wasm_alloc(cap);
+  if (!o) throw new Error('the module refused an allocation');
+  try {
+    call(o, cap);
+    return engine.cstr(o);
+  } finally {
+    x.fm1ntt_wasm_free(o, cap);
+  }
+}
+
+/** A `.fm1i` instrument (`Engine.instrument`). Call `free()` when done. */
+export class Instrument {
+  constructor(engine, bytes, rate) {
+    this.e = engine;
+    this.x = engine.x;
+    if (bytes === null) {
+      this.h = this.x.fm1ntt_inst_factory(rate);
+    } else {
+      const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+      if (b.length === 0 || b.length > MAX_PACKAGE_BYTES) throw new Error(`an instrument package is 1 to ${MAX_PACKAGE_BYTES} bytes, this is ${b.length}`);
+      const p = this.x.fm1ntt_wasm_alloc(b.length);
+      if (!p) throw new Error('the module refused an allocation');
+      try {
+        new Uint8Array(this.x.memory.buffer, p, b.length).set(b);
+        this.h = this.x.fm1ntt_inst_load(p, b.length, rate, 0, 0); // no sample reader in the browser
+      } finally {
+        this.x.fm1ntt_wasm_free(p, b.length);
+      }
+    }
+    if (!this.h) throw new Error(engine.lastError() || 'the core refused this file');
+    this.pcmPtr = 0;
+  }
+  /** 0 name, 1 kind, 2 licence, 3 verification note ("" = unverified), 4 voice name, 5 the UI check's note. */
+  text(which) {
+    return readText(this.e, (o, cap) => this.x.fm1ntt_inst_text(this.h, which, o, cap));
+  }
+  get name() { return this.text(0); }
+  get kind() { return this.text(1); }
+  get licence() { return this.text(2); }
+  get voiceCount() { return Number(this.x.fm1ntt_inst_voice_count(this.h)); }
+  get program() { return Number(this.x.fm1ntt_inst_program(this.h)); }
+  set program(n) { this.x.fm1ntt_inst_set_program(this.h, n); }
+  noteOn(note, velocity = 100) { this.x.fm1ntt_inst_note_on(this.h, note, velocity); }
+  noteOff(note) { this.x.fm1ntt_inst_note_off(this.h, note); }
+  allOff() { this.x.fm1ntt_inst_all_off(this.h); }
+  /** Raw MIDI bytes. */
+  midi(bytes) {
+    const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    if (b.length === 0 || b.length > 4096) throw new RangeError('1 to 4096 MIDI bytes');
+    const p = this.x.fm1ntt_wasm_alloc(b.length);
+    if (!p) throw new Error('the module refused an allocation');
+    try {
+      new Uint8Array(this.x.memory.buffer, p, b.length).set(b);
+      this.x.fm1ntt_inst_midi(this.h, p, b.length);
+    } finally {
+      this.x.fm1ntt_wasm_free(p, b.length);
+    }
+  }
+  /** `frames` (1 to 4096) of mono audio as an Int16Array (a copy). */
+  render(frames = 512) {
+    if (!Number.isInteger(frames) || frames < 1 || frames > MAX_RENDER_FRAMES) throw new RangeError(`frames is 1 to ${MAX_RENDER_FRAMES}`);
+    if (!this.pcmPtr) this.pcmPtr = this.e.x.fm1ntt_wasm_alloc(MAX_RENDER_FRAMES * 2);
+    if (!this.pcmPtr) throw new Error('the module refused an allocation');
+    const got = Number(this.x.fm1ntt_inst_render(this.h, this.pcmPtr, frames));
+    return new Int16Array(this.x.memory.buffer, this.pcmPtr, got).slice();
+  }
+  free() {
+    if (!this.h) return;
+    this.x.fm1ntt_inst_free(this.h);
+    if (this.pcmPtr) this.x.fm1ntt_wasm_free(this.pcmPtr, MAX_RENDER_FRAMES * 2);
+    this.h = 0;
+    this.pcmPtr = 0;
+  }
+}
+
+/** A parsed `fm1tastik.json` (`Engine.catalog`). `entries()` gives plain objects; `matches` checks a downloaded file against a release. Call `free()` when done. */
+export class Catalog {
+  constructor(engine, bytes) {
+    this.e = engine;
+    this.x = engine.x;
+    const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    if (b.length === 0 || b.length > MAX_CATALOG_BYTES) throw new Error(`a fm1tastik.json is 1 to ${MAX_CATALOG_BYTES} bytes, this is ${b.length}`);
+    const p = this.x.fm1ntt_wasm_alloc(b.length);
+    if (!p) throw new Error('the module refused an allocation');
+    try {
+      new Uint8Array(this.x.memory.buffer, p, b.length).set(b);
+      this.h = this.x.fm1ntt_catalog_parse(p, b.length);
+    } finally {
+      this.x.fm1ntt_wasm_free(p, b.length);
+    }
+    if (!this.h) throw new Error(engine.lastError() || 'the core refused this file');
+  }
+  /** How many entries it may show (0 when the author set `listed: false`). */
+  get count() { return Number(this.x.fm1ntt_catalog_count(this.h)); }
+  /** Every entry: `{ id, name, summary, description, author, homepage, source, spdx, categories, tags, tier, latest, releases: [{ version, date, url, page, previewUrl, sha256, format, notes, size }] }`. */
+  entries() {
+    const x = this.x, t = (i, w) => readText(this.e, (o, cap) => x.fm1ntt_catalog_text(this.h, i, w, o, cap)), list = (s) => (s ? s.split(',') : []);
+    const out = [];
+    for (let i = 0; i < this.count; i++) {
+      const releases = [];
+      for (let r = 0; r < Number(x.fm1ntt_catalog_release_count(this.h, i)); r++) {
+        const rt = (w) => readText(this.e, (o, cap) => x.fm1ntt_catalog_release_text(this.h, i, r, w, o, cap));
+        releases.push({ version: rt(0), date: rt(1), url: rt(2), page: rt(3), previewUrl: rt(4), sha256: rt(5), format: rt(6), notes: rt(7), size: Number(x.fm1ntt_catalog_release_size(this.h, i, r)) });
+      }
+      out.push({
+        id: t(i, 0), name: t(i, 1), summary: t(i, 2), description: t(i, 3), author: t(i, 4), homepage: t(i, 5), source: t(i, 6), spdx: t(i, 7),
+        categories: list(t(i, 8)), tags: list(t(i, 9)), tier: x.fm1ntt_catalog_tier(this.h, i), latest: x.fm1ntt_catalog_latest(this.h, i), releases,
+      });
+    }
+    return out;
+  }
+  /** True when `bytes` is that release's file (size and SHA-256 agree). */
+  matches(entry, release, bytes) {
+    const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    if (b.length > MAX_PACKAGE_BYTES) return false;
+    const p = this.x.fm1ntt_wasm_alloc(Math.max(b.length, 1));
+    if (!p) throw new Error('the module refused an allocation');
+    try {
+      new Uint8Array(this.x.memory.buffer, p, b.length).set(b);
+      return this.x.fm1ntt_catalog_matches(this.h, entry, release, p, b.length) === 1;
+    } finally {
+      this.x.fm1ntt_wasm_free(p, Math.max(b.length, 1));
+    }
+  }
+  free() {
+    if (!this.h) return;
+    this.x.fm1ntt_catalog_free(this.h);
+    this.h = 0;
   }
 }
 

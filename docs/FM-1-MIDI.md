@@ -1,6 +1,6 @@
 # The FM-1's own MIDI implementation (stock firmware)
 
-From M-VAVE's MIDI table (`docs/FM-1 MIDI EN.docx`, kept locally, not in the repository) and its manual, read 2026-11-18, restated in our own words. **It describes the stock firmware; a custom firmware may differ.** Not tried on a unit; the stock firmware boots in the core (`docs/HARDWARE.md`) and **what was sent to it in the emulator is in "What was tried" at the end**.
+From M-VAVE's MIDI table (`docs/FM-1 MIDI EN.docx`, kept locally, not in the repository) and its manual, read 2026-11-18, restated in our own words. **It describes the stock firmware; a custom firmware may differ.** The manual is V15's (its spec page predates V16); V16's 8-part multitimbrality may change channel handling and was not read. On a unit (2026-12-12, another project's run, copied from the ansiapps FM-1 notes): USB MIDI works both ways. Not tried on a unit; the stock firmware boots in the core (`docs/HARDWARE.md`) and **what was sent to it in the emulator is in "What was tried" at the end**.
 
 **Channels:** the **note channel** defaults to ALL (omni); the **effect channel** defaults to **2**; real-time messages carry no channel. Both are set in GLO page 1.
 **Warning in the table:** CC 1 sent on the effect channel is the filter type, not the mod wheel. Send mod wheel on another channel. Pitch bend works on any channel.
