@@ -4,6 +4,11 @@ Add a bullet whenever a change lands. Newest first.
 
 ## Unreleased
 
+- 2026-12-17 (ci): **the emulation-thread self-test limit scales on a slow machine**: CI's emulated arm64 runs the interpreter at 7 million instructions a second, so one chunk of the machine took 710 ms and the fixed 100 ms limit failed (`emu_selftest`). The limit is 100 ms plus 1.5 times the time a chunk takes at the measured speed on a light run; a normal machine keeps 100 ms. Not seen to pass on CI yet.
+- 2026-12-17 (r36s): **the sound thread asks real-time priority and the sound engine alone holds Pockette's CPU clock** (`host/rtclock.h`): the SDL audio thread asks `SCHED_FIFO` 10 once, only when the emulation thread makes the machine's sound (the callback then copies a ring and cannot spin; a refusal is normal); while the engine plays alone (SOUND preview Solo, an instrument) the app writes `/run/pockette/cpu-hold/<pid>` and removes it when that stops or the program ends, and does nothing where the folder is absent. The Device report's sound section says granted or refused and whether the hold was used. Self-tested (a temporary hold folder, no folder, released twice; the priority call). **Not run on a unit.**
+- 2026-12-17 (r36s): **the package builds for the Cortex-A35** (`-mcpu=cortex-a35` for the host, `target-cpu=cortex-a35` for the Rust core; never `-march=native`). Gain untested; package build and smoke test pass in Debian 12 arm64.
+- 2026-12-17 (docs): README's **Performance on the R36S** section (the checklist answered).
+
 ## 0.3.1 (2026-12-12)
 
 - 2026-12-12 (web): **the web build exposes the instrument and catalog APIs** (asked for by fontastik's `.fm1i` preview): `web/build.sh` checks 25 more exports; `fm1ntt.js` gains `Engine.instrument`, `factoryInstrument`, `packageTier`, `sha256`, `catalog` and the `Instrument` and `Catalog` classes; two web tests. The wasm module itself is unchanged.

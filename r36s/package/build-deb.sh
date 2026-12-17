@@ -62,12 +62,13 @@ pkg="$OUT/root"
 mkdir -p "$pkg/DEBIAN" "$pkg/usr/games" "$pkg/usr/share/doc/fm1ntt"
 
 echo "[*] libfm1ntt.a (Rust $(rustc --version | cut -d' ' -f2), $TARGET, release)..."
-CARGO_TARGET_DIR="$REPO/build/linux-target" cargo build -q --release --target "$TARGET" --manifest-path "$REPO/core/Cargo.toml"
+# The unit is a Cortex-A35 (ARMv8.0 + NEON): build for it, never for the build machine (SIGILL on the unit; Pockette docs, r36s/PERFORMANCE.md). RUSTFLAGS keeps the vendored crates and the core on one target CPU.
+RUSTFLAGS="${RUSTFLAGS:-} -C target-cpu=cortex-a35" CARGO_TARGET_DIR="$REPO/build/linux-target" cargo build -q --release --target "$TARGET" --manifest-path "$REPO/core/Cargo.toml"
 LIB="$REPO/build/linux-target/$TARGET/release/libfm1ntt.a"
 
 echo "[*] Compiling fm1ntt (arm64)..."
 # shellcheck disable=SC2046  # pkg-config prints separate flags
-"$CC" -std=gnu11 -Wall -Wextra -Wno-unused-parameter -Wno-format-truncation -O2 -DFM1NTT_BUILD=\""${FM1NTT_BUILD:-unstamped}"\" -I"$REPO/core" \
+"$CC" -std=gnu11 -Wall -Wextra -Wno-unused-parameter -Wno-format-truncation -O2 -mcpu=cortex-a35 -DFM1NTT_BUILD=\""${FM1NTT_BUILD:-unstamped}"\" -I"$REPO/core" \
     -o "$pkg/usr/games/fm1ntt" "$REPO/host/fm1ntt.c" "$LIB" $(pkg-config --cflags --libs sdl2) -lgcc_s -lpthread -lm -ldl -lc
 "$STRIP" "$pkg/usr/games/fm1ntt"
 file "$pkg/usr/games/fm1ntt" | grep -q 'ARM aarch64' || die "fm1ntt is not an arm64 binary"

@@ -82,6 +82,17 @@ and PgUp/PgDn turn encoders on MACHINE and move around the other panels, Return 
 1. **carousel**: the nine panels on Fn, and the main menu on L1 + R1. 2. **zoom**: Standard and Zoomed with F1. 3. **midi**: send notes to the MIDI jack.
 4. **tools**: pause, reset, flash slots. 5. **firmware**: boot a firmware and play it (a bundled one unless you give yours).
 
+## Performance on the R36S
+
+Each item of the R36S checklist, answered (figures: `docs/PERFORMANCE.md`; **only the 0.24x figure was measured on a unit, 2026-11-17/18 on the stock 4.4 kernel with a firmware; everything marked untested has not run on a unit**). The unit runs a firmware at about a quarter of real time, so the sound engines (`.fm1i` instruments, the SOUND preview) are the way to play live.
+
+- **Real-time priority:** used (unreleased, untested on a unit). The SDL audio thread asks `SCHED_FIFO` 10, once per thread, **only when the emulation thread makes the machine's sound**, so the callback copies a ring and blocks between buffers; a refusal is normal and the Device report says granted or refused. **Not** asked for the emulation thread: it runs flat out and would starve its core.
+- **Idle states and the clock:** the CPU clock hold is used (unreleased, untested): while the sound engine plays alone (SOUND preview Solo, an instrument) the app writes Pockette's `/run/pockette/cpu-hold/<pid>`, so a burst is not rendered on a slow clock; it does nothing where that folder is absent. It is not held while a firmware runs (the emulation thread keeps its core at full load already) and not for USB audio (Pockette holds that itself). Deep idle states past WFI are not touched (only USB audio needs that).
+- **More cores:** not used for the machine (one thread, determinism; pinning to the last core made no difference on the unit); the Rec demo's background jobs use idle cores at low priority. Two cores idle while a firmware runs.
+- **The CPU's instructions:** the R36S package builds for the Cortex-A35 (`-mcpu=cortex-a35`, Rust `target-cpu=cortex-a35`, unreleased), never `-march=native`. The AArch64 JIT is on (worth about 9x there). Speed gain of the A35 flags: untested.
+- **GPU:** not used (the canvas is drawn in memory and presented through SDL; no OpenGL ES path yet). **Video decoder, 2D engine:** not used (no video; Rec demo's mp4 is encoded by ffmpeg when it is installed).
+- **Runtime, memory, storage:** native C and Rust, no runtime; memory is the firmware's 32 MiB bound plus the canvas; files are written to the data card with a temp name then renamed.
+
 ## Docs
 
 [`docs/fm-1_reference-kit.md`](docs/fm-1_reference-kit.md) (the FM-1, its firmwares, emulators, R36S and buying notes) ·

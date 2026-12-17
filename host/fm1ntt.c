@@ -49,6 +49,7 @@ static const unsigned SCOPE_WIN_FRAMES[SCOPE_WINS] = {1024, 4096, 8192};   /* 23
 #include "toast.h"
 #include "midi_in.h"
 #include "padmap.h"
+#include "rtclock.h"
 
 #ifndef FM1NTT_BUILD
 #define FM1NTT_BUILD "unknown"
@@ -1083,9 +1084,15 @@ static void audio_sleep_tick(App *a, uint32_t now) {
         SDL_CloseAudioDevice(a->dev); a->dev = 0; a->audio_asleep = 1;
     }
 }
+static volatile int g_audio_rt = 2;      /* the audio thread's SCHED_FIFO 10: 2 not asked yet, 1 granted, 0 not asked here, -errno refused (the Device report says) */
 static void audio_cb(void *ud, Uint8 *stream, int len) {
     App *a = ud;
     SDL_AtomicAdd(&a->callbacks, 1);
+    {   /* Once per audio thread (a reopened device is a new thread), and only when the emulation thread makes the machine's sound: then this callback copies a ring and
+         * mixes the preview and blocks between buffers, it cannot spin. Rendering the machine in here (no emulation thread) can run a whole buffer: no real time then. */
+        static _Thread_local int asked;
+        if (!asked && a->emu) { asked = 1; g_audio_rt = rt_ask_fifo(10); }
+    }
     if (a->pin && !a->pinned && !a->emu) { int e, u; a->pinned = 1; if (thr_choose(thr_ncpu(), &e, &u)) thr_pin_self(e); }   /* the emulation runs here: the last core */
     Uint64 t0 = SDL_GetPerformanceCounter();
     audio_step(a, (int16_t *)stream, (size_t)len / 4);
@@ -3491,12 +3498,13 @@ static double emu_speed_ips(void) {
     fm1ntt_free(m);
     return ips;
 }
+static double g_st_ips;                 /* the interpreter speed selftest_light measured (0: not measured), to size what a slow machine may take */
 static int selftest_light(void) {
     static int v = -1;
     if (v < 0) {
         if (getenv("FM1NTT_SELFTEST_FULL")) v = 0;
         else if (getenv("FM1NTT_SELFTEST_LIGHT")) v = 1;
-        else { double ips = emu_speed_ips(); v = ips < 100e6; fprintf(stderr, "  selftest: the emulator runs %.0f million instructions a second here: %s\n", ips / 1e6, v ? "light run" : "full run"); }
+        else { double ips = emu_speed_ips(); g_st_ips = ips; v = ips < 100e6; fprintf(stderr, "  selftest: the emulator runs %.0f million instructions a second here: %s\n", ips / 1e6, v ? "light run" : "full run"); }
     }
     return v;
 }
@@ -4021,8 +4029,12 @@ static int emu_selftest(const char *fw) {
     lock(t); ECHECK(fm1ntt_loaded(t->m)); unlock(t);                                                            /* the UI's way in */
     /* the thread never waits while the ring is drained as fast as it fills (what a unit at 0.25x looks like): the UI must still get the machine promptly each time */
     { Uint32 worst = 0; for (int i = 0; i < 60; i++) { audio_step(t, out, AUDIO_FRAMES); Uint32 t0 = SDL_GetTicks(); lock(t); unlock(t); Uint32 d = SDL_GetTicks() - t0; if (d > worst) worst = d; }
-      if (worst >= 100) fprintf(stderr, "  emulation thread: the UI waited %u ms for the machine\n", (unsigned)worst);
-      ECHECK(worst < 100); }
+      /* the UI waits at most one chunk of the machine: 100 ms on a normal machine, and on a slow one (an emulated CPU in CI: 7 million instructions a second) the time a chunk's
+       * instructions take there, with half as much again */
+      Uint32 lim = 100;
+      if (light && g_st_ips > 0 && g_st_ips < 100e6) lim += (Uint32)(1.5 * (double)(MAX_INSNS_PER_BUFFER / (AUDIO_FRAMES / EMU_CHUNK)) / g_st_ips * 1000.0);
+      if (worst >= lim) fprintf(stderr, "  emulation thread: the UI waited %u ms for the machine (limit %u)\n", (unsigned)worst, (unsigned)lim);
+      ECHECK(worst < lim); }
     /* a callback that comes faster than the thread can fill: it never waits, and the missing frames are silence */
     { Uint32 t0 = SDL_GetTicks(); for (int i = 0; i < 40; i++) audio_step(t, out, AUDIO_FRAMES); ECHECK(SDL_GetTicks() - t0 < 1000); }
     /* an empty ring buffer after buffer: the callback mutes the firmware by itself (the main loop may be waiting), and a full one lifts nothing by itself */
@@ -5448,6 +5460,28 @@ static int selftest(void) {
         for (int i = 0; i < CPU_SETSIZE && first < 0; i++) if (CPU_ISSET(i, &old)) first = i;
         CHECK(first >= 0 && thr_pin_self(first) == 0 && sched_getaffinity(0, sizeof now, &now) == 0 && CPU_COUNT(&now) == 1 && CPU_ISSET(first, &now));
         sched_setaffinity(0, sizeof old, &old);                                                 /* put it back */
+        {   /* Pockette's clock hold (host/rtclock.h): a file named by our pid while held, none where the folder is absent, gone when released */
+            char hd[] = "/tmp/fm1ntt-hold-XXXXXX", hp[400];
+            char *got = mkdtemp(hd);
+            CHECK(got != NULL);
+            if (got) {
+                snprintf(hp, sizeof hp, "%s/%ld", hd, (long)getpid());
+                setenv("FM1NTT_CPU_HOLD_DIR", "/nonexistent/fm1ntt-no-hold", 1);
+                clock_hold(1);
+                CHECK(access(hp, F_OK) != 0 && !g_hold_path[0]);                                // no folder: nothing is done
+                setenv("FM1NTT_CPU_HOLD_DIR", hd, 1);
+                clock_hold(1);
+                CHECK(access(hp, F_OK) == 0 && g_hold_seen);
+                clock_hold(1);                                                                 // asked again: still one file
+                clock_hold(0);
+                CHECK(access(hp, F_OK) != 0);
+                clock_hold(0);                                                                 // released twice: no harm
+                unsetenv("FM1NTT_CPU_HOLD_DIR");
+                rmdir(hd);
+            }
+            int rt = rt_ask_fifo(10);
+            CHECK(rt == 1 || rt < 0);                                                          // granted or refused, never a crash (not 0 on Linux)
+        }
         ThrPin pp;
         CHECK(thr_pin_begin(&pp, 0, 0, 2) == -2);                                              /* this IS the main thread */
         char fw[300];
@@ -5764,6 +5798,7 @@ int main(int argc, char **argv) {
         }
         if (sticks_active(&a)) { dirty = 1; a.last_input_ms = SDL_GetTicks(); }
         audio_sleep_tick(&a, SDL_GetTicks());
+        clock_hold(!a.audio_asleep && !a.paused && a.pv_on && a.pv_solo && (a.pv || a.inst));   /* the engine alone plays in bursts the governor may meet on a slow clock; the firmware's own thread keeps its core busy */
         if (toast_poll(&a.toast, SDL_GetTicks())) dirty = 1;
         persist_save(&a, 0, SDL_GetTicks());
         sticks_tick(&a, SDL_GetTicks());

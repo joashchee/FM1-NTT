@@ -803,6 +803,9 @@ static int device_report(App *a, const char *how, const char *fw, int fw_raw, ch
     if (a) a->paused = paused;                             /* the callback has to be running to be counted */
     report_sound_check(a, &r);
     if (a) a->paused = 1;
+    r3_report_line(&r, R3_INFO, "sound thread priority", "%s; clock hold %s (Pockette's folder %s)",
+                   g_audio_rt == 1 ? "SCHED_FIFO 10 granted" : g_audio_rt < 0 ? "SCHED_FIFO 10 refused (normal elsewhere)" : g_audio_rt == 0 ? "not asked on this system" : "not asked in this run (no emulation thread made the sound)",
+                   g_hold_seen ? "used in this run" : "not used in this run", access(clock_hold_dir(), W_OK) == 0 ? "is there" : "is not there");
     {   /* live play without the firmware: the engine alone, 12 held voices, against the real time its buffers last */
         double l12 = sound_fm6_load(12, 1.0);
         r3_report_line(&r, l12 > 0 && l12 < 50 ? R3_PASS : R3_FAIL, "sound engine alone, 12 voices", "%.1f%% of real time (goal under 50%%: the rest is for the sound system and the screen); this is the SOUND preview's Solo mode, not the firmware", l12);
