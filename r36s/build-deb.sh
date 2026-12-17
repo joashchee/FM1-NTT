@@ -4,8 +4,8 @@
 # The MIT app's package: build/pkg/FM1-NTT.deb, with the permissively licensed bundled firmware and NONE of the GPL pack (checked: check-bundled.py --no-pack).
 # The copyleft firmware pack is its own repository, FM1-NTT Firmware Pack, with its own ./build-deb.sh.
 #
-# Builds FM1-NTT for the R36S on this computer: build/pkg/FM1-NTT.deb (package r36s-fm1ntt, arm64, Debian 12), which r3i6nos's
-# flash-macos.sh copies onto the games card and deb_watcher installs at boot. Needs only Docker (Colima on an Apple chip: the VM is
+# Builds FM1-NTT for the R36S on this computer: build/pkg/FM1-NTT.deb (package r36s-fm1ntt, arm64, Debian 12), which goes in
+# pockette/install/ on a card; Pockette unpacks it whole into /data/apps/fm1ntt/ (its docs/APPS.md). Needs only Docker (Colima on an Apple chip: the VM is
 # arm64, so everything builds natively). The work is r36s/package/build-deb.sh, run as root in rust:1.98-bookworm, so the binary
 # links against Bookworm's SDL2 and glibc, the R36S rootfs's own; it also runs the self-test from the unpacked .deb.
 # FM1NTT_VERSION passes through. No r3i6nos checkout is needed: the host draws its own pixels.

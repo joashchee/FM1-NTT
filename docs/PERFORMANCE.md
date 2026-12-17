@@ -70,6 +70,13 @@ after boot, where a key pressed at 1.5 s of emulated time was lost (the firmware
 `AUTO` (the app's default) keeps the exact mode while the unit keeps up, goes one level up a second while it is behind (below 0.97x) and
 one down above 3x, so a fast machine never runs paced.
 
+**The policy, for another host to follow (a Worker, a second app; `pace_auto` and `slow_mute_update` in `host/fm1ntt.c`):** once a second, measure the speed
+(emulated milliseconds over real milliseconds in that second; skip the tick while paused or with no firmware loaded). If it is **below 0.97x**, raise the level
+by one (at most 3); if it is **above 3.0x**, lower it by one (at most down to 0, exact). A start is always at level 0. **Separately, mute the firmware's sound
+while the speed is below 0.5x and unmute at 0.7x or more** (a gap, so it does not flap): a firmware that cannot fill a buffer in the buffer's own time makes a
+device rattle. Never pace a recording, a benchmark or a test (they need exact timing), and never while core 1 runs. These numbers come from the Mac's table above
+and the unit's report; not yet judged by ear on a unit or in a browser.
+
 **What it is worth on the unit (a projection, not a measurement):** the Mac's gain applied to the unit's own 0.29x gives about 0.40x for UNTRUE STEP
 (3.11 / 2.25 x 0.29) and about 0.3x for Omni (5.52 / 1.62 x ~0.1). Better than 0.29x, still short of 1x: **pacing alone does not make the unit play live.**
 

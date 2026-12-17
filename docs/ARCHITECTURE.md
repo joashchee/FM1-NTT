@@ -5,7 +5,7 @@ Decisions as of 2026-11-16. **The ones marked open need the maintainer.**
 ## 1. What it is
 
 A sandbox for FM-1 firmware: load an image, run it on an emulated FM-1, hear it, play its keys and knobs, feed it MIDI. R36S first
-(through r3i6nos), then macOS, Windows, Linux and the web. It previews community firmware before it is flashed; it does not replace the
+(through Pockette), then macOS, Windows, Linux and the web. It previews community firmware before it is flashed; it does not replace the
 unit (docs/fm-1_reference-kit.md, section 4.3).
 
 **Update 2026-11-18:** the product is also an *instrument*: firmware is ported to data packages that native engines play on the R36S, and the emulator is the extractor and oracle (`docs/PORTING.md`).
@@ -26,7 +26,7 @@ buttons, 27 note keys, 7 encoders and a pot; SPI flash; audio out at 44.1 kHz; M
   r3i6nos's text-mode theme** (decided 2026-11-16), so it needs no r3i6nos checkout to build.
 - **`web/`: the installable PWA shell**, then the core built to WebAssembly (`wasm32-unknown-unknown`) behind a Web Worker and an
   AudioWorklet, so the page never blocks. No service worker unless offline use becomes a stated requirement.
-- **`r36s/`: the `.deb`** for r3i6nos (`build-deb.sh`, Docker only), listed in r3i6nos's `scripts/ports.conf` once it runs on a unit.
+- **`r36s/`: the `.deb`** for Pockette (`build-deb.sh`, Docker only), copied into `pockette/install/` on a card (Pockette's `docs/APPS.md`).
 
 ## 4. The window: Standard and Zoomed
 
@@ -80,7 +80,7 @@ and untested on the unit). A bug in the vendored crates is reported upstream; a 
 
 | Platform | Route |
 |---|---|
-| R36S (r3i6nos) | `FM1-NTT.deb`, built by `r36s/build-deb.sh`; the device report, Rec demo, splash, hot-plug toast and power section every r3i6nos port has (ROADMAP section 4), drawn in pixels |
+| R36S (Pockette) | `FM1-NTT.deb`, built by `r36s/build-deb.sh`, unpacked whole into `/data/apps/fm1ntt/`; the device report, Rec demo, splash, hot-plug toast and power section every R36S port has (ROADMAP section 4), drawn in pixels |
 | macOS | free app: a signed, notarized direct download only (**no Mac App Store build**, the maintainer, 2026-11-18); published as ANSI Apps, bundle id `com.ansiapps.fm1ntt`, signed and notarized by Scoreless Music, the only Apple account (global rule); `scripts/build-release.sh` on the maintainer's Mac, as Coupler's |
 | Windows, Linux | the SDL2 host built on CI |
 | Web | the PWA shell, then the WebAssembly build |

@@ -2,7 +2,7 @@
 
 A cross-platform sandbox, playground and emulator for **FM-1 firmware**: run the M-VAVE FM-1 pocket FM synth's community
 firmwares (Felucca, SLOOP, Melodee, S1Vave and the rest) on a computer, in a browser, or on an **R36S** handheld running
-[r3i6nos](https://github.com/joashchee/r3i6nos), to audition them before flashing a real FM-1. The FM-1's own
+Pockette, to audition them before flashing a real FM-1. The FM-1's own
 240 x 240 screen is drawn pixel for pixel at the top left, with sandbox panels around it; **F1** zooms it to 2x.
 
 > **Early days.** The CPU, memory map and peripherals are the vendored MIT [`fm1-emu`](https://github.com/joakimeriksson/fm1-emu) crates;
@@ -35,8 +35,10 @@ build/fm1ntt --report [FIRMWARE]               # the Device report (r3i6nos rule
 build/fm1ntt --bench [--seconds N] [--fw FILE] # the Benchmark report -> $BASE/bench/ ; compare files with scripts/bench-compare.py
 build/fm1ntt --rec-demo [--features a,b] [--no-video] [FIRMWARE]   # Rec demo -> $BASE/Demo/ (PNGs, an mp4 with ffmpeg, the log)
 node web/server.ts            # the web shell on http://localhost:8080
-r36s/build-deb.sh             # build/pkg/FM1-NTT.deb for the R36S (Docker)
+r36s/build-deb.sh             # build/pkg/FM1-NTT.deb for the R36S (Docker); copy it into pockette/install/ on a card
 ```
+
+Copying files to the card from a Mac leaves `._` and `.DS_Store` files beside them; the R36S system tidies them at boot (untested on a unit), so there is nothing to clean by hand.
 
 ## Panels and controls
 

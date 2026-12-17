@@ -1,8 +1,8 @@
 #!/bin/bash
 # build-deb.sh [--smoke]
 #
-# Builds the R36S package: build/pkg/FM1-NTT.deb (package r36s-fm1ntt, arm64, Debian 12), which r3i6nos's deb_watcher installs from
-# the games card's native_deb folder like any native app (binary usr/games/fm1ntt, licences in usr/share/doc/fm1ntt).
+# Builds the R36S package: build/pkg/FM1-NTT.deb (package r36s-fm1ntt, arm64, Debian 12), which goes in pockette/install/ on a card
+# and is unpacked whole into /data/apps/fm1ntt/ (binary usr/games/fm1ntt; it finds ../share/fm1ntt beside itself; licences in usr/share/doc/fm1ntt).
 # Run as root in Rust's official Debian 12 image, so the binary links against Bookworm's SDL2 and glibc 2.36, the R36S rootfs's own
 # (r36s/build-deb.sh does this); no other checkout is needed. On arm64 (Colima on an Apple chip) everything builds natively; on x86_64 Rust and gcc cross-compile
 # to aarch64 and --smoke runs under qemu-user. --smoke runs `fm1ntt --selftest` from the unpacked .deb with SDL's dummy drivers.
