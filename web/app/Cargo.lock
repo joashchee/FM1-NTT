@@ -22,14 +22,14 @@ dependencies = [
 
 [[package]]
 name = "fm1ntt-app"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "fm1ntt-core",
 ]
 
 [[package]]
 name = "fm1ntt-core"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "fm1-core",
  "fm1-isa",
