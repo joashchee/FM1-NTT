@@ -4,21 +4,44 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>FM1-NTT</title>
-<link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/apple-touch-icon.png">
-<meta name="theme-color" content="#000000">
+<meta name="description" content="A sandbox and emulator for FM-1 firmware: hear and play it before you flash it.">
+<link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="icon" href="/icon-192.png">
+<meta name="theme-color" content="#101018">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="FM1-NTT"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<style>
-  html, body { margin: 0; background: #000; color: #aaa; font: 16px/1.25 "Courier New", monospace; }
-  main { max-width: 64ch; margin: 0 auto; padding: 16px; }
-  h1 { color: #fff; background: #00a; font-size: 1em; margin: 0 0 1em; padding: 0 1ch; }
-  a { color: #5ff; }
-</style>
+<link rel="stylesheet" href="/app.css">
 </head>
-<body>
+<body data-controls="none">
+<header>
+  <h1>FM1-NTT <span id="version"></span></h1>
+  <button type="button" id="add">Add firmware</button>
+  <button type="button" id="files">My files</button>
+  <button type="button" id="midi">Connect MIDI</button>
+  <button type="button" data-show="pad">Pad</button>
+  <button type="button" data-show="fm1">FM-1 keys</button>
+  <button type="button" id="full">Full screen</button>
+  <input type="file" id="pick" accept=".fwsc,.bin,.fm1i,.syx" multiple hidden>
+</header>
 <main>
-<h1>FM1-NTT</h1>
-<p>A sandbox for FM-1 firmware. This is the web shell: the WebAssembly build of the core is not made yet, so nothing runs here.</p>
-<p>Bring your own firmware image: none is bundled. Source and roadmap: <a href="https://github.com/joashchee/FM1-NTT">github.com/joashchee/FM1-NTT</a>.</p>
+  <div id="stage" tabindex="0" role="application" aria-label="FM1-NTT. Arrows move, Enter chooses, Escape goes back, T is the next panel, the backquote key opens the menu, Shift and Tab leaves.">
+    <canvas id="screen-a" width="640" height="480"></canvas><canvas id="screen-b" width="1" height="1" hidden></canvas>
+    <p id="sound-hint">Press any key or tap for sound</p>
+    <div id="splash"><p class="name">FM1-NTT</p><p>FM-1 firmware sandbox</p><progress id="bar" max="1" value="0" aria-label="Starting"></progress><p id="splash-what">Starting</p></div>
+    <div id="ended" hidden><p>FM1-NTT has closed. Your files are kept.</p><button type="button" id="again">Start again</button></div>
+  </div>
+  <p id="live" role="status"></p>
 </main>
+<section id="pad" aria-label="Pad">
+  <div class="row"><button type="button" data-pad="4">L1</button><button type="button" data-pad="6">L2</button><button type="button" data-key="`">Menu</button><button type="button" data-key="\">Context</button><button type="button" data-pad="7">R2</button><button type="button" data-pad="5">R1</button></div>
+  <div class="sides">
+    <div class="cross"><button type="button" class="u" data-pad="8" aria-label="Up">▲</button><button type="button" class="l" data-pad="10" aria-label="Left">◀</button><button type="button" class="r" data-pad="11" aria-label="Right">▶</button><button type="button" class="d" data-pad="9" aria-label="Down">▼</button></div>
+    <div class="mid"><button type="button" data-pad="16">Fn: panel</button><button type="button" data-pad="12">Select</button><button type="button" data-pad="13">Start</button><button type="button" data-key="F1">Zoom</button></div>
+    <div class="cross"><button type="button" class="u" data-pad="2">X</button><button type="button" class="l" data-pad="3">Y</button><button type="button" class="r" data-pad="1">A</button><button type="button" class="d" data-pad="0">B</button></div>
+  </div>
+</section>
+<section id="fm1" aria-label="FM-1 keys"><div id="fm-buttons"></div><div id="fm-knobs"></div><div id="fm-keys"></div></section>
+<dialog id="files-box" aria-labelledby="files-title"><h2 id="files-title">My files</h2><p>Recordings, screenshots, reports and the firmware you added are kept in this browser. Save the ones you want to your computer.</p><p id="files-none">There are none yet.</p><ul id="files-list"></ul><button type="button" id="files-close">Close</button></dialog>
+<dialog id="error" role="alertdialog" aria-labelledby="error-title" aria-describedby="error-text"><h2 id="error-title"></h2><p id="error-text"></p><button type="button" id="error-ok">OK</button></dialog>
+<noscript><p>FM1-NTT needs JavaScript and WebAssembly.</p></noscript>
+<script type="module" src="/app.js"></script>
 </body>
 </html>

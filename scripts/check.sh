@@ -7,8 +7,10 @@ set -eu
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 echo "== core tests"
 mkdir -p "$REPO/build"
-CARGO_TARGET_DIR="$REPO/build/target" cargo test -q --release --manifest-path "$REPO/core/Cargo.toml" 2>&1 | grep -E "^test result|FAILED|panicked" || true
-CARGO_TARGET_DIR="$REPO/build/target" cargo test -q --release --manifest-path "$REPO/core/Cargo.toml" >/dev/null 2>&1 || { echo "core tests FAILED"; exit 1; }
+core_rc=0
+CARGO_TARGET_DIR="$REPO/build/target" cargo test -q --release --manifest-path "$REPO/core/Cargo.toml" >"$REPO/build/core-tests.log" 2>&1 || core_rc=$?
+grep -E "^test result|FAILED|panicked" "$REPO/build/core-tests.log" || true
+[ "$core_rc" = 0 ] || { grep -E "^error" -A8 "$REPO/build/core-tests.log" | head -40; echo "core tests FAILED (build/core-tests.log)"; exit 1; }
 if command -v cargo-clippy >/dev/null 2>&1 || cargo clippy --version >/dev/null 2>&1; then
     CARGO_TARGET_DIR="$REPO/build/target" cargo clippy -q --no-deps --release --manifest-path "$REPO/core/Cargo.toml" -- -D warnings >"$REPO/build/clippy.log" 2>&1 || { grep -B2 -A12 "^error" "$REPO/build/clippy.log" | head -60; echo "clippy FAILED"; exit 1; }
     echo "clippy ok"
@@ -24,7 +26,11 @@ if rustc --print target-libdir --target wasm32-unknown-unknown >/dev/null 2>&1 &
     "$REPO/web/build.sh" >"$REPO/build/web-build.log" 2>&1 || { cat "$REPO/build/web-build.log"; echo "web build FAILED"; exit 1; }
     tail -1 "$REPO/build/web-build.log"
 else echo "wasm32 target NOT INSTALLED: web/build.sh not run, the wasm tests will be skipped (rustup target add wasm32-unknown-unknown)"; fi
-if command -v node >/dev/null; then node --test "$REPO/web/" 2>&1 | grep -E "^ℹ (pass|fail)" ; node --test "$REPO/web/" >/dev/null 2>&1 || { echo "web test FAILED"; exit 1; }
+if command -v node >/dev/null; then
+    web_rc=0
+    node --test "$REPO/web/" >"$REPO/build/web-tests.log" 2>&1 || web_rc=$?
+    grep -E "^ℹ (pass|fail|skipped)" "$REPO/build/web-tests.log" || true
+    [ "$web_rc" = 0 ] || { grep -E "✖" -A12 "$REPO/build/web-tests.log" | head -80; echo "web test FAILED (build/web-tests.log)"; exit 1; }
 else echo "node NOT INSTALLED: web test not run"; fi
 echo "== bundled-firmware checker"
 if python3 "$REPO/scripts/test_check_bundled.py" >"$REPO/build/check-bundled.log" 2>&1; then tail -1 "$REPO/build/check-bundled.log"; else cat "$REPO/build/check-bundled.log"; echo "check-bundled tests FAILED"; exit 1; fi

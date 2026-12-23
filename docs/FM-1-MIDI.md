@@ -19,6 +19,8 @@ From M-VAVE's MIDI table (`docs/FM-1 MIDI EN.docx`, kept locally, not in the rep
 
 ## Effect channel: CC 0 to 23
 
+**V15's map. V16 changed it** (M-VAVE's V16 release note; copied from the ansiapps FM-1 notes, 2026-12-23; read, not tried): the effects are **CC 70 to 93** (filter 70-73, reverb 74-77, delay 78-81, distortion 82-85, chorus 86-89, phaser 90-93, each a switch and its parameters), CC 0 to 23 no longer reach them, **CC 7 is the master volume and CC 11 expression**, and each of the eight Voices has its own receive channel. That fits what the emulated 016 did below (most of CC 0 to 23 silent, 7 and 11 audible).
+
 | CC | Effect | Parameter (range) | CC | Effect | Parameter (range) |
 |---|---|---|---|---|---|
 | 0 | Filter | switch (0 off, 1+ on) | 12 | Distortion | switch |

@@ -1,6 +1,6 @@
 # Screen mirroring for a pixel app: the plan
 
-Status 2026-11-16: **a plan, nothing built.** r3i6nos's screen mirror (`../r3i6nos/docs/SCREEN-MIRROR.md`) sends the cells that changed of a
+Status 2026-11-16: **a plan, nothing built** (of B, `pix.h` in WebAssembly and the test that its pixels equal the native ones exist since 2026-12-23: `web/app.test.ts`). r3i6nos's screen mirror (`../r3i6nos/docs/SCREEN-MIRROR.md`) sends the cells that changed of a
 64 x 24 text screen: 3 KB a frame, a few bytes a change, an idle screen sends nothing. **FM1-NTT draws pixels** (a 640 x 480 canvas: the FM-1's
 240 x 240 LCD, then panels), so a screen of cells is out of scope for it, and r3i6nos's open question 4 ("pixel pages: tiles, or only the
 cells around them?") is this app's whole screen. This file is the way to do it **without making the unit work harder for it**: an idle

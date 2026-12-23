@@ -24,8 +24,8 @@ buttons, 27 note keys, 7 encoders and a pot; SPI flash; audio out at 44.1 kHz; M
   (the audio device paces the emulation), read the screen, take keys, encoders, the pot and MIDI bytes. Never panics on bad input.
 - **`host/`: a C and SDL2 program with its own pixel graphics** (`pix.h`: a 640 x 480 canvas, an original 5 x 7 font). **It does not use
   r3i6nos's text-mode theme** (decided 2026-11-16), so it needs no r3i6nos checkout to build.
-- **`web/`: the installable PWA shell**, then the core built to WebAssembly (`wasm32-unknown-unknown`) behind a Web Worker and an
-  AudioWorklet, so the page never blocks. No service worker unless offline use becomes a stated requirement.
+- **`web/`: the app as an installable page** (section 10): the core and the C host in one WebAssembly module (`wasm32-unknown-unknown`) behind a Web Worker
+  and an AudioWorklet, so the page never blocks. No service worker unless offline use becomes a stated requirement.
 - **`r36s/`: the `.deb`** for Pockette (`build-deb.sh`, Docker only), copied into `pockette/install/` on a card (Pockette's `docs/APPS.md`).
 
 ## 4. The window: Standard and Zoomed
@@ -83,7 +83,7 @@ and untested on the unit). A bug in the vendored crates is reported upstream; a 
 | R36S (Pockette) | `FM1-NTT.deb`, built by `r36s/build-deb.sh`, unpacked whole into `/data/apps/fm1ntt/`; the device report, Rec demo, splash, hot-plug toast and power section every R36S port has (ROADMAP section 4), drawn in pixels |
 | macOS | free app: a signed, notarized direct download only (**no Mac App Store build**, the maintainer, 2026-11-18); published as ANSI Apps, bundle id `com.ansiapps.fm1ntt`, signed and notarized by Scoreless Music, the only Apple account (global rule); `scripts/build-release.sh` on the maintainer's Mac, as Coupler's |
 | Windows, Linux | the SDL2 host built on CI |
-| Web | the PWA shell, then the WebAssembly build |
+| Web | `web/build.sh`: the host and the core as one module, in an installable page (section 10); not hosted anywhere yet |
 | Plugin (AU, VST3, CLAP) | not planned: `fm1-emu` has one; this project is the sandbox and the R36S |
 
 ## 7. Audio and MIDI
@@ -101,5 +101,22 @@ the UI state redrawn by the page) is `docs/SCREEN-MIRROR.md`. Not built.
 
 ## 9. The look
 
-The R36S and desktop host draw their own pixels (section 4). **Open:** the web build's look (the global text-mode rule, 48 x 25 with a
-widescreen dashboard, or these pixel panels).
+Every platform draws the same pixels (section 4). The web build's look was decided on 2026-11-18: these panels, not the text-mode rule.
+
+## 10. The web build
+
+**One UI, compiled twice.** The page runs `host/fm1ntt.c` itself, not a rewrite of it in JavaScript. What the host expects of a computer is supplied by `web/host/`:
+
+- `include/`: the parts of the libc, POSIX and SDL2 headers the host uses. `platform.c` implements them: an in-memory file system, a clock, events, one audio device, and an honest
+  failure for what a page has not got (processes, devices, a shell). `text.h` is printf and strtod, compared with the system's own by `text_test.c`.
+- `web.c` includes the host whole and exports what the page calls: `web_start`, `web_turn` (one `app_turn`), `web_audio` (one buffer), input, files. The host has no web `#ifdef`.
+- `web/app/` links those objects with the core into `fm1ntt-app-<hash>.wasm`. `web/wasm/` stays the core alone, for fm1tastik.
+
+**No threads.** The sound callback renders the machine itself (the host's own fallback), when the sound thread's queue has room: the sound is the clock. A job the host would give a
+thread (a load, Benchmark, the Device report) runs to its end in the turn after its progress box is drawn; the clock calls it makes redraw the box four times a second. A worker that busy
+gets no messages, so Escape reaches Rec demo through shared memory, where the page is cross-origin isolated (`web/server.ts` sends the headers; without them everything but that works).
+
+**Files.** The app's folder is `/browser/FM1-NTT` in the module's memory. A finished file (closed or renamed into place, never a `.part`) is copied to IndexedDB and put back at the next start.
+The shipped firmware is listed from its manifest and fetched when the page is idle or when it is opened, and refused unless its SHA-256 matches.
+
+**The page** (`web/public/app.js`) scales the picture by whole device pixels (eighths from 2x on a touch screen) and, on a narrow touch screen, shows the FM-1's screen above the panel.

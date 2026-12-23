@@ -1,0 +1,23 @@
+[package]
+name = "fm1ntt-app"
+version = "0.3.1"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "The app as one WebAssembly module: the C host (host/fm1ntt.c over web/host) linked with the core. web/build.sh compiles the C and names its objects; no logic here."
+
+[lib]
+crate-type = ["cdylib"]
+
+# The only dependency is the core, as in web/wasm (CLAUDE.md rule 4).
+[dependencies]
+fm1ntt-core = { path = "../../core" }
+
+[workspace]
+
+[profile.release]
+opt-level = 3
+panic = "abort"
+lto = true
+codegen-units = 1
+strip = "symbols"

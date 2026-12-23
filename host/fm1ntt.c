@@ -5574,6 +5574,214 @@ static int wait_event(SDL_Event *e, int ms) {
     }
 }
 
+/* ---- the window: open it, one turn of its loop, close it. main runs the turns itself; a platform that owns the clock (a page) calls app_turn when it likes, with
+ * can_wait 0: it then never blocks. ------------------------------------------------------------------------------------------------------------------------------- */
+typedef struct {
+    SDL_Renderer *ren; SDL_Texture *tex;
+    uint32_t canvas[PX_W * PX_H];
+    UiState u;
+    uint32_t last_draw, last_settle;
+    int dirty, settle;     /* settle: re-presents of the last frame still owed (a page flip can hold a frame back until the next present) */
+    Checklist ck;          /* Rec demo's checklist, while App.want_demo is 2 */
+} Win;
+
+/* What every run starts from, before its options. */
+static void app_defaults(App *a) {
+    a->m = fm1ntt_new();
+    { char cp[300]; sub_path(cp, sizeof cp, "firmware", NULL); mon_init(&a->mon, cp); }
+    a->reduced_motion = getenv("FM1NTT_REDUCED_MOTION") != NULL;
+    a->last_input_ms = SDL_GetTicks();
+    a->midi_note = 60; a->midi_vel = 100; a->slot = 1;
+    a->remember = !getenv("FM1NTT_FORGET");               /* on: a firmware's saved settings come back next run (TOOLS turns it off) */
+    a->jit_pref = !getenv("FM1NTT_NO_JIT");               /* on wherever the CPU supports it: the interpreter cannot keep up on a handheld */
+    a->pace_mode = PACE_AUTO;
+}
+
+/* 0 when the window is open and the first firmware (path, may be NULL) is in or has said why not; 1 when there is no window. */
+static int app_open(App *a, Win *w, const char *path, int raw, uint32_t entry, const char *inst, int scale_opt) {
+    uint32_t *canvas = w->canvas;
+    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_JOYSTICK) != 0) { fprintf(stderr, "fm1ntt: SDL_Init: %s\n", SDL_GetError()); return 1; }
+    SDL_Rect usable = {0, 0, PX_W, PX_H};
+    if (SDL_GetDisplayUsableBounds(0, &usable) != 0) { usable.w = PX_W; usable.h = PX_H; }
+    int wsc = win_scale(usable.w, usable.h, scale_opt);
+    SDL_Window *win = SDL_CreateWindow("FM1-NTT", SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, PX_W * wsc, PX_H * wsc, SDL_WINDOW_RESIZABLE);
+    SDL_Renderer *ren = w->ren = win ? SDL_CreateRenderer(win, -1, 0) : NULL;
+    if (!ren) { fprintf(stderr, "fm1ntt: video: %s\n", SDL_GetError()); return 1; }
+    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
+    SDL_RenderSetLogicalSize(ren, PX_W, PX_H);
+    SDL_RenderSetIntegerScale(ren, SDL_TRUE);
+    SDL_Texture *tex = w->tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, PX_W, PX_H);
+    if (!tex) { fprintf(stderr, "fm1ntt: texture: %s\n", SDL_GetError()); return 1; }
+    for (int i = 0; i < SDL_NumJoysticks(); i++) SDL_JoystickOpen(i);
+    a->evq = fm1ntt_evq_new(1024);
+    a->mevq = fm1ntt_evq_new(1024);
+    a->mq_live = a->dev != 0;
+
+    uint32_t t_start = SDL_GetTicks();
+#define SPLASH(what, pct) do { draw_splash_x(canvas, what, pct, (int)(SDL_GetTicks() - t_start), NULL); present(ren, tex, canvas); } while (0)
+    SPLASH("STARTING", 10);                              /* at once, before anything heavy */
+    keymap_load();                                       /* the buttons the person changed in the Keymap (keymap.txt) */
+    theme_load();                                        /* the colour theme the person chose last time (theme.txt in the app's folder; a tiny read) */
+    SPLASH("OPENING THE SOUND DEVICE", 25);
+
+    if (a->pin) { int e, u; if (thr_choose(thr_ncpu(), &e, &u)) thr_pin_self(u); }       /* the window's thread: the first core (the audio thread takes the last) */
+    SDL_AudioSpec want = {.freq = FM1_SAMPLE_RATE, .format = AUDIO_S16SYS, .channels = 2, .samples = AUDIO_FRAMES, .callback = audio_cb, .userdata = a}, got;
+    a->dev = SDL_OpenAudioDevice(NULL, 0, &want, &got, 0);
+    if (!a->dev) say(a, 2, "No sound device: %s", SDL_GetError());
+    else a->aspec = want;
+    if (a->dev && !(getenv("FM1NTT_NO_EMU_THREAD") && *getenv("FM1NTT_NO_EMU_THREAD"))) emu_start(a);       /* the machine renders on its own thread; FM1NTT_NO_EMU_THREAD=1 puts it back in the callback */
+    a->mq_live = a->dev != 0;
+    SPLASH("READING THE FIRMWARE FOLDER", 40);
+    scan_files(a);
+    pv_set(a, NULL, 0);                        /* the built-in voices until a firmware brings its own */
+    if (path) {
+        SPLASH("LOADING THE FIRMWARE", 60);
+        /* read and booted on the job thread: the splash keeps drawing (and the window answering) with the job's own percent */
+        load_start(a, path, raw, entry);
+        while (a->job) {
+            SDL_Event se;
+            while (SDL_PollEvent(&se)) if (se.type == SDL_QUIT) a->quit = 1;
+            if (job_poll(a)) break;
+            int jp = job_pct(a);
+            SPLASH("LOADING THE FIRMWARE", 60 + (jp < 0 ? 0 : jp > 100 ? 100 : jp) * 20 / 100);
+            SDL_Delay(30);
+        }
+        if (!fm1ntt_loaded(a->m)) {
+            a->panel = PANEL_FILES;
+            /* the error stays on the splash until a press or 4 s, never a blank or frozen window (rule 8) */
+            draw_splash_x(canvas, "LOADING THE FIRMWARE FAILED", 60, (int)(SDL_GetTicks() - t_start), a->msg);
+            present(ren, tex, canvas);
+            for (uint32_t t0 = SDL_GetTicks(); SDL_GetTicks() - t0 < 4000;) {
+                SDL_Event se;
+                if (SDL_WaitEventTimeout(&se, 50) && (se.type == SDL_KEYDOWN || se.type == SDL_JOYBUTTONDOWN || se.type == SDL_QUIT)) break;
+            }
+        } else SPLASH("STARTING THE ENGINE", 80);
+    }
+    if (inst && inst_load(a, inst) == 0) { a->panel = PANEL_SOUND; a->pv_on = 1; a->pv_solo = !fm1ntt_loaded(a->m); }   /* an instrument: play it now, alone when no firmware is given */
+    if (!getenv("FM1NTT_NO_MIDI_IN")) a->min_on = midi_in_start(&a->min, NULL) == 0;
+    trace_open();
+    toast_init(&a->toast, "/run/r3i6nos-hotplug/events", SDL_GetTicks());
+    if (a->dev) SDL_PauseAudioDevice(a->dev, 0);
+    SPLASH("READY", 100);                                 /* the last splash frame, held for no time: the app is drawn on the next pass */
+#undef SPLASH
+    SDL_PumpEvents();
+    w->dirty = 1;
+    return 0;
+}
+
+/* One turn: the events waiting (or, when can_wait and nothing is due, the wait for one), everything that is polled, and a frame when one is due. */
+static void app_turn(App *a, Win *w, int can_wait) {
+    SDL_Event e;
+    g_loop_turns++;
+    /* idle: block, never spin; with a firmware running the panels are redrawn about ten times a second */
+    int wait = w->settle ? 16 : sticks_active(a) ? 16 : a->job ? 100 : fm1ntt_loaded(a->m) ? 60 : toast_active(&a->toast) ? 100 : 250;
+    if (w->dirty || !can_wait ? SDL_PollEvent(&e) : wait_event(&e, wait)) {
+        do {
+            if (e.type == SDL_JOYBUTTONDOWN || e.type == SDL_JOYBUTTONUP) trace("event %s button %d (panel %d)", e.type == SDL_JOYBUTTONDOWN ? "down" : "up", e.jbutton.button, a->panel);
+            else if (e.type == SDL_KEYDOWN || e.type == SDL_KEYUP) trace("event key %s %d", e.type == SDL_KEYDOWN ? "down" : "up", (int)e.key.keysym.sym);
+            if (a->want_demo == 2 && e.type != SDL_QUIT) checklist_event(&w->ck, &e); else dispatch(a, &e);
+            if (e.type == SDL_JOYAXISMOTION) g_ev_axis++;          /* the stick is read by sticks_tick, which says when it moves the selection: the event alone redraws nothing */
+            else { g_ev_other++; w->dirty = 1; }
+        } while (SDL_PollEvent(&e));
+    }
+    if (sticks_active(a)) { w->dirty = 1; a->last_input_ms = SDL_GetTicks(); }
+    audio_sleep_tick(a, SDL_GetTicks());
+    clock_hold(!a->audio_asleep && !a->paused && a->pv_on && a->pv_solo && (a->pv || a->inst));   /* the engine alone plays in bursts the governor may meet on a slow clock; the firmware's own thread keeps its core busy */
+    if (toast_poll(&a->toast, SDL_GetTicks())) w->dirty = 1;
+    persist_save(a, 0, SDL_GetTicks());
+    sticks_tick(a, SDL_GetTicks());
+    { static uint32_t mt; uint32_t nowt = SDL_GetTicks(); if (a->min_on && nowt - mt >= 1000) { mt = nowt; midi_in_tick(&a->min); } }
+    if (a->min_on) { uint64_t before = a->min_routed; midi_in_pump(a); if (a->min_routed != before) w->dirty = 1; }
+    rec_pump(a);
+    speed_tick(a);
+    if (job_poll(a)) w->dirty = 1;
+    if (brk_poll(a)) w->dirty = 1;
+    { double nd = (double)SDL_GetTicks(); if (show_poll(a, nd)) w->dirty = 1; show_queue(a, nd); }
+    {   /* MONITOR: nothing runs unless the panel shows; one sample a second while it does (monitor.h) */
+        double nowm = (double)SDL_GetTicks(), before_ms = a->mon.last_ms;
+        int mon_on = a->panel == PANEL_MONITOR;
+        if (mon_tick(&a->mon, mon_on, nowm, mon_page_has_procs(a->mode == MODE_ZOOMED, a->mon_page))) w->dirty = 1;
+        if (!mon_on) a->cb_prev_ms = 0;
+        else if (a->mon.last_ms != before_ms) {                      /* a sample was just taken: the app's own once-a-second figures move with it */
+            int cb = SDL_AtomicGet(&a->callbacks);
+            if (a->cb_prev_ms > 0 && nowm > a->cb_prev_ms) a->cb_rate = (int)((double)(cb - a->cb_prev) * 1000.0 / (nowm - a->cb_prev_ms) + 0.5);
+            a->cb_prev = cb; a->cb_prev_ms = nowm;
+            a->njoy = SDL_NumJoysticks();
+            for (int pi = 0; pi < 2; pi++) { const char *pn = pi < a->njoy ? SDL_JoystickNameForIndex(pi) : NULL; snprintf(a->padn[pi], sizeof a->padn[pi], "%s", pn ? pn : ""); for (char *q = a->padn[pi]; *q; q++) if (*q >= 'a' && *q <= 'z') *q = (char)(*q - 32); }
+            a->frame_max_ms = 0;
+        }
+        if (mon_on && a->rain_on && !a->job && !(a->mon.v.bat.has && a->mon.v.bat.pct >= 0 && a->mon.v.bat.pct <= 15) && rain_due(&a->rain, nowm, a->reduced_motion)) { rain_row_feed(a, nowm); w->dirty = 1; }
+    }
+    if (a->want_demo == 1) {                              /* Rec demo asked for: its checklist opens (want_demo 2 while it shows) */
+        char dflt[300];
+        default_firmware(dflt, sizeof dflt);
+        a->want_demo = 2;
+        checklist_open(&w->ck, (fm1ntt_loaded(a->m) && a->fw_path[0]) || dflt[0]);
+        w->dirty = 1;
+    }
+    if (a->want_demo && w->ck.done) {                     /* the checklist was answered: Rec demo owns the unit until it ends */
+        a->want_demo = 0;
+        if (w->ck.done > 0) {
+            char res[240], dflt[300];
+            default_firmware(dflt, sizeof dflt);
+            DemoWin dw = {w->ren, w->tex, w->canvas, 0, 0, -1};
+            int pz = a->paused;
+            lock(a); a->paused = 1; a->mq_live = 0; if (a->mevq) fm1ntt_apply_events(a->m, a->mevq); unlock(a);      /* the demo steps its own clock: its inputs go straight in */
+            rec_demo_run(w->ck.mask, fm1ntt_loaded(a->m) && a->fw_path[0] ? a->fw_path : (dflt[0] ? dflt : NULL), fm1ntt_loaded(a->m) && a->fw_path[0] ? a->fw_raw : (dflt[0] && has_ext(dflt, ".bin")), 1, demo_win_progress, &dw, res, sizeof res);
+            a->paused = pz; a->mq_live = a->dev != 0;
+            say(a, strstr(res, "done") ? 1 : 2, "%s", res);
+        } else say(a, 0, "Rec demo cancelled", NULL);
+        w->dirty = 1;
+    }
+    lock(a);
+    uint32_t rev = fm1ntt_lcd_revision(a->m);
+    unlock(a);
+    uint32_t now = SDL_GetTicks();
+    /* Redraw rates (audio comes first, and a repaint costs ~3.5 ms of the unit's time and a lock on the audio): the firmware's screen at most 15 times a
+     * second, the panels and the clock 5 times (the SOUND meters 10), and at once for anything the person did. */
+    uint32_t panel_ms = a->pl.on ? 100 : (a->sw_pid && a->panel == PANEL_FILES) ? 500 : a->panel == PANEL_SOUND ? 100 : a->panel == PANEL_MONITOR ? 1000 : a->job ? 250 : 200;       /* a job's progress box moves 4 times a second: the report measures idle while it shows */
+    if (a->want_demo ? w->dirty : w->dirty || (rev != a->rev && now - w->last_draw >= 60) || ((fm1ntt_loaded(a->m) || a->job || a->pl.on || (a->sw_pid && a->panel == PANEL_FILES)) && now - w->last_draw > panel_ms)) {
+        uint32_t t0 = SDL_GetTicks();
+        int by_input = w->dirty;
+        if (a->want_demo) checklist_draw(w->canvas, &w->ck);
+        else {
+            fill_ui(a, &w->u, 1);
+            px_draw(w->canvas, a->mode, &w->u);
+            draw_job_progress(w->canvas, a);
+            toast_draw(&a->toast, w->canvas);
+        }
+        present(w->ren, w->tex, w->canvas);
+        a->frame_ms = SDL_GetTicks() - t0;
+        if (a->frame_ms > a->frame_max_ms) a->frame_max_ms = a->frame_ms;
+        if (w->dirty) trace("draw (by input) took %u ms, sel %d/%d", SDL_GetTicks() - t0, a->tool_sel, a->file_sel);
+        w->last_draw = w->last_settle = now;
+        g_loop_draws++;
+        w->dirty = 0;
+        if (by_input) w->settle = 3;                         /* only a press needs it: the periodic redraws are followed by another soon enough */
+    } else if (w->settle && now - w->last_settle >= 16) {     /* the same pixels again: it costs a texture copy, no repaint and no lock */
+        present(w->ren, w->tex, w->canvas);
+        trace("re-present");
+        w->last_settle = now;
+        w->settle--;
+    }
+}
+
+static void app_close(App *a, Win *w) {
+    if (a->min_on) midi_in_stop(&a->min);
+    rec_stop(a);
+    show_shutdown(a);
+    player_stop(a);
+    if (a->job) SDL_WaitThread(a->job, NULL);
+    if (a->dev) SDL_CloseAudioDevice(a->dev);
+    emu_stop(a);
+    free(a->rec_ring);
+    pv_free(a);
+    persist_save(a, 1, SDL_GetTicks());
+    fm1ntt_free(a->m);
+    SDL_DestroyTexture(w->tex);
+    SDL_Quit();
+}
+
 int main(int argc, char **argv) {
     const char *path = NULL, *shot = NULL, *fwopt = NULL, *features = NULL;
     self_exe_init(argv[0]);
@@ -5617,17 +5825,11 @@ int main(int argc, char **argv) {
     }
 
     static App a;
-    static UiState u;
-    static uint32_t canvas[PX_W * PX_H];
-    a.m = fm1ntt_new();
-    { char cp[300]; sub_path(cp, sizeof cp, "firmware", NULL); mon_init(&a.mon, cp); }
-    a.reduced_motion = getenv("FM1NTT_REDUCED_MOTION") != NULL;
-    a.last_input_ms = SDL_GetTicks();
+    static Win w;
+    app_defaults(&a);
     a.mode = zoomed ? MODE_ZOOMED : MODE_STANDARD;
     a.panel = panel;
-    a.midi_note = 60; a.midi_vel = 100; a.slot = 1;
-    a.remember = !getenv("FM1NTT_FORGET");               /* on: a firmware's saved settings come back next run (TOOLS turns it off) */
-    a.jit_pref = !no_jit && !getenv("FM1NTT_NO_JIT");     /* on wherever the CPU supports it: the interpreter cannot keep up on a handheld */
+    if (no_jit) a.jit_pref = 0;
     a.pace_mode = pace_opt;
     if (!flash_opt && getenv("FM1NTT_FLASH_PART") && *getenv("FM1NTT_FLASH_PART")) flash_opt = getenv("FM1NTT_FLASH_PART");
     a.cpu1_survives = cpu1_opt || (getenv("FM1NTT_CPU1_SURVIVES") && *getenv("FM1NTT_CPU1_SURVIVES") && strcmp(getenv("FM1NTT_CPU1_SURVIVES"), "0"));
@@ -5706,182 +5908,16 @@ int main(int argc, char **argv) {
         }
         if (inst_opt && inst_load(&a, inst_opt) == 0) { a.panel = PANEL_SOUND; preview_opt = 1; }
         if (preview_opt && a.pv_n) { a.pv_on = 1; a.pv_solo = !fm1ntt_loaded(a.m); }   /* as Start on SOUND does: no firmware, the engine plays alone (Solo) */
-        fill_ui(&a, &u, 0);
-        px_draw(canvas, a.mode, &u);
-        SDL_Surface *s = SDL_CreateRGBSurfaceFrom(canvas, PX_W, PX_H, 32, PX_W * 4, 0xFF0000, 0xFF00, 0xFF, 0xFF000000);
+        fill_ui(&a, &w.u, 0);
+        px_draw(w.canvas, a.mode, &w.u);
+        SDL_Surface *s = SDL_CreateRGBSurfaceFrom(w.canvas, PX_W, PX_H, 32, PX_W * 4, 0xFF0000, 0xFF00, 0xFF, 0xFF000000);
         int rc = s ? SDL_SaveBMP(s, shot) : -1;
         printf("%s: %s\n", shot, rc == 0 ? "written" : SDL_GetError());
         return rc == 0 ? 0 : 1;
     }
 
-    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_JOYSTICK) != 0) { fprintf(stderr, "fm1ntt: SDL_Init: %s\n", SDL_GetError()); return 1; }
-    SDL_Rect usable = {0, 0, PX_W, PX_H};
-    if (SDL_GetDisplayUsableBounds(0, &usable) != 0) { usable.w = PX_W; usable.h = PX_H; }
-    int wsc = win_scale(usable.w, usable.h, scale_opt);
-    SDL_Window *win = SDL_CreateWindow("FM1-NTT", SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, PX_W * wsc, PX_H * wsc, SDL_WINDOW_RESIZABLE);
-    SDL_Renderer *ren = win ? SDL_CreateRenderer(win, -1, 0) : NULL;
-    if (!ren) { fprintf(stderr, "fm1ntt: video: %s\n", SDL_GetError()); return 1; }
-    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
-    SDL_RenderSetLogicalSize(ren, PX_W, PX_H);
-    SDL_RenderSetIntegerScale(ren, SDL_TRUE);
-    SDL_Texture *tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, PX_W, PX_H);
-    if (!tex) { fprintf(stderr, "fm1ntt: texture: %s\n", SDL_GetError()); return 1; }
-    for (int i = 0; i < SDL_NumJoysticks(); i++) SDL_JoystickOpen(i);
-    a.evq = fm1ntt_evq_new(1024);
-    a.mevq = fm1ntt_evq_new(1024);
-    a.mq_live = a.dev != 0;
-
-    uint32_t t_start = SDL_GetTicks();
-#define SPLASH(what, pct) do { draw_splash_x(canvas, what, pct, (int)(SDL_GetTicks() - t_start), NULL); present(ren, tex, canvas); } while (0)
-    SPLASH("STARTING", 10);                              /* at once, before anything heavy */
-    keymap_load();                                       /* the buttons the person changed in the Keymap (keymap.txt) */
-    theme_load();                                        /* the colour theme the person chose last time (theme.txt in the app's folder; a tiny read) */
-    SPLASH("OPENING THE SOUND DEVICE", 25);
-
-    if (a.pin) { int e, u; if (thr_choose(thr_ncpu(), &e, &u)) thr_pin_self(u); }       /* the window's thread: the first core (the audio thread takes the last) */
-    SDL_AudioSpec want = {.freq = FM1_SAMPLE_RATE, .format = AUDIO_S16SYS, .channels = 2, .samples = AUDIO_FRAMES, .callback = audio_cb, .userdata = &a}, got;
-    a.dev = SDL_OpenAudioDevice(NULL, 0, &want, &got, 0);
-    if (!a.dev) say(&a, 2, "No sound device: %s", SDL_GetError());
-    else a.aspec = want;
-    if (a.dev && !(getenv("FM1NTT_NO_EMU_THREAD") && *getenv("FM1NTT_NO_EMU_THREAD"))) emu_start(&a);       /* the machine renders on its own thread; FM1NTT_NO_EMU_THREAD=1 puts it back in the callback */
-    a.mq_live = a.dev != 0;
-    SPLASH("READING THE FIRMWARE FOLDER", 40);
-    scan_files(&a);
-    pv_set(&a, NULL, 0);                        /* the built-in voices until a firmware brings its own */
-    if (path) {
-        SPLASH("LOADING THE FIRMWARE", 60);
-        /* read and booted on the job thread: the splash keeps drawing (and the window answering) with the job's own percent */
-        load_start(&a, path, raw, entry);
-        while (a.job) {
-            SDL_Event se;
-            while (SDL_PollEvent(&se)) if (se.type == SDL_QUIT) a.quit = 1;
-            if (job_poll(&a)) break;
-            int jp = job_pct(&a);
-            SPLASH("LOADING THE FIRMWARE", 60 + (jp < 0 ? 0 : jp > 100 ? 100 : jp) * 20 / 100);
-            SDL_Delay(30);
-        }
-        if (!fm1ntt_loaded(a.m)) {
-            a.panel = PANEL_FILES;
-            /* the error stays on the splash until a press or 4 s, never a blank or frozen window (rule 8) */
-            draw_splash_x(canvas, "LOADING THE FIRMWARE FAILED", 60, (int)(SDL_GetTicks() - t_start), a.msg);
-            present(ren, tex, canvas);
-            for (uint32_t t0 = SDL_GetTicks(); SDL_GetTicks() - t0 < 4000;) {
-                SDL_Event se;
-                if (SDL_WaitEventTimeout(&se, 50) && (se.type == SDL_KEYDOWN || se.type == SDL_JOYBUTTONDOWN || se.type == SDL_QUIT)) break;
-            }
-        } else SPLASH("STARTING THE ENGINE", 80);
-    }
-    if (inst_opt && inst_load(&a, inst_opt) == 0) { a.panel = PANEL_SOUND; a.pv_on = 1; a.pv_solo = !fm1ntt_loaded(a.m); }   /* an instrument: play it now, alone when no firmware is given */
-    if (!getenv("FM1NTT_NO_MIDI_IN")) a.min_on = midi_in_start(&a.min, NULL) == 0;
-    trace_open();
-    toast_init(&a.toast, "/run/r3i6nos-hotplug/events", SDL_GetTicks());
-    if (a.dev) SDL_PauseAudioDevice(a.dev, 0);
-    SPLASH("READY", 100);                                 /* the last splash frame, held for no time: the app is drawn on the next pass */
-#undef SPLASH
-    SDL_PumpEvents();
-
-    uint32_t last_draw = 0, last_settle = 0;
-    int dirty = 1, settle = 0;     /* settle: re-presents of the last frame still owed (a page flip can hold a frame back until the next present) */
-    for (int run = 1; run && !a.quit;) {
-        SDL_Event e;
-        g_loop_turns++;
-        /* idle: block, never spin; with a firmware running the panels are redrawn about ten times a second */
-        int wait = settle ? 16 : sticks_active(&a) ? 16 : a.job ? 100 : fm1ntt_loaded(a.m) ? 60 : toast_active(&a.toast) ? 100 : 250;
-        if (dirty ? SDL_PollEvent(&e) : wait_event(&e, wait)) {
-            do {
-                if (e.type == SDL_JOYBUTTONDOWN || e.type == SDL_JOYBUTTONUP) trace("event %s button %d (panel %d)", e.type == SDL_JOYBUTTONDOWN ? "down" : "up", e.jbutton.button, a.panel);
-                else if (e.type == SDL_KEYDOWN || e.type == SDL_KEYUP) trace("event key %s %d", e.type == SDL_KEYDOWN ? "down" : "up", (int)e.key.keysym.sym);
-                dispatch(&a, &e);
-                if (e.type == SDL_JOYAXISMOTION) g_ev_axis++;          /* the stick is read by sticks_tick, which says when it moves the selection: the event alone redraws nothing */
-                else { g_ev_other++; dirty = 1; }
-            } while (SDL_PollEvent(&e));
-        }
-        if (sticks_active(&a)) { dirty = 1; a.last_input_ms = SDL_GetTicks(); }
-        audio_sleep_tick(&a, SDL_GetTicks());
-        clock_hold(!a.audio_asleep && !a.paused && a.pv_on && a.pv_solo && (a.pv || a.inst));   /* the engine alone plays in bursts the governor may meet on a slow clock; the firmware's own thread keeps its core busy */
-        if (toast_poll(&a.toast, SDL_GetTicks())) dirty = 1;
-        persist_save(&a, 0, SDL_GetTicks());
-        sticks_tick(&a, SDL_GetTicks());
-        { static uint32_t mt; uint32_t nowt = SDL_GetTicks(); if (a.min_on && nowt - mt >= 1000) { mt = nowt; midi_in_tick(&a.min); } }
-        if (a.min_on) { uint64_t before = a.min_routed; midi_in_pump(&a); if (a.min_routed != before) dirty = 1; }
-        rec_pump(&a);
-        speed_tick(&a);
-        if (job_poll(&a)) dirty = 1;
-        if (brk_poll(&a)) dirty = 1;
-        { double nd = (double)SDL_GetTicks(); if (show_poll(&a, nd)) dirty = 1; show_queue(&a, nd); }
-        {   /* MONITOR: nothing runs unless the panel shows; one sample a second while it does (monitor.h) */
-            double nowm = (double)SDL_GetTicks(), before_ms = a.mon.last_ms;
-            int mon_on = a.panel == PANEL_MONITOR;
-            if (mon_tick(&a.mon, mon_on, nowm, mon_page_has_procs(a.mode == MODE_ZOOMED, a.mon_page))) dirty = 1;
-            if (!mon_on) a.cb_prev_ms = 0;
-            else if (a.mon.last_ms != before_ms) {                      /* a sample was just taken: the app's own once-a-second figures move with it */
-                int cb = SDL_AtomicGet(&a.callbacks);
-                if (a.cb_prev_ms > 0 && nowm > a.cb_prev_ms) a.cb_rate = (int)((double)(cb - a.cb_prev) * 1000.0 / (nowm - a.cb_prev_ms) + 0.5);
-                a.cb_prev = cb; a.cb_prev_ms = nowm;
-                a.njoy = SDL_NumJoysticks();
-                for (int pi = 0; pi < 2; pi++) { const char *pn = pi < a.njoy ? SDL_JoystickNameForIndex(pi) : NULL; snprintf(a.padn[pi], sizeof a.padn[pi], "%s", pn ? pn : ""); for (char *q = a.padn[pi]; *q; q++) if (*q >= 'a' && *q <= 'z') *q = (char)(*q - 32); }
-                a.frame_max_ms = 0;
-            }
-            if (mon_on && a.rain_on && !a.job && !(a.mon.v.bat.has && a.mon.v.bat.pct >= 0 && a.mon.v.bat.pct <= 15) && rain_due(&a.rain, nowm, a.reduced_motion)) { rain_row_feed(&a, nowm); dirty = 1; }
-        }
-        if (a.want_demo) {                                /* Rec demo owns the unit until it ends */
-            a.want_demo = 0;
-            char dflt[300];
-            default_firmware(dflt, sizeof dflt);
-            int have_fw = (fm1ntt_loaded(a.m) && a.fw_path[0]) || dflt[0];
-            unsigned mask = demo_checklist(ren, tex, canvas, have_fw);
-            if (mask) {
-                char res[240];
-                DemoWin w = {ren, tex, canvas, 0, 0, -1};
-                int pz = a.paused;
-                lock(&a); a.paused = 1; a.mq_live = 0; if (a.mevq) fm1ntt_apply_events(a.m, a.mevq); unlock(&a);      /* the demo steps its own clock: its inputs go straight in */
-                rec_demo_run(mask, fm1ntt_loaded(a.m) && a.fw_path[0] ? a.fw_path : (dflt[0] ? dflt : NULL), fm1ntt_loaded(a.m) && a.fw_path[0] ? a.fw_raw : (dflt[0] && has_ext(dflt, ".bin")), 1, demo_win_progress, &w, res, sizeof res);
-                a.paused = pz; a.mq_live = a.dev != 0;
-                say(&a, strstr(res, "done") ? 1 : 2, "%s", res);
-            } else say(&a, 0, "Rec demo cancelled", NULL);
-            dirty = 1;
-        }
-        lock(&a);
-        uint32_t rev = fm1ntt_lcd_revision(a.m);
-        unlock(&a);
-        uint32_t now = SDL_GetTicks();
-        /* Redraw rates (audio comes first, and a repaint costs ~3.5 ms of the unit's time and a lock on the audio): the firmware's screen at most 15 times a
-         * second, the panels and the clock 5 times (the SOUND meters 10), and at once for anything the person did. */
-        uint32_t panel_ms = a.pl.on ? 100 : (a.sw_pid && a.panel == PANEL_FILES) ? 500 : a.panel == PANEL_SOUND ? 100 : a.panel == PANEL_MONITOR ? 1000 : a.job ? 250 : 200;       /* a job's progress box moves 4 times a second: the report measures idle while it shows */
-        if (dirty || (rev != a.rev && now - last_draw >= 60) || ((fm1ntt_loaded(a.m) || a.job || a.pl.on || (a.sw_pid && a.panel == PANEL_FILES)) && now - last_draw > panel_ms)) {
-            uint32_t t0 = SDL_GetTicks();
-            int by_input = dirty;
-            fill_ui(&a, &u, 1);
-            px_draw(canvas, a.mode, &u);
-            draw_job_progress(canvas, &a);
-            toast_draw(&a.toast, canvas);
-            present(ren, tex, canvas);
-            a.frame_ms = SDL_GetTicks() - t0;
-            if (a.frame_ms > a.frame_max_ms) a.frame_max_ms = a.frame_ms;
-            if (dirty) trace("draw (by input) took %u ms, sel %d/%d", SDL_GetTicks() - t0, a.tool_sel, a.file_sel);
-            last_draw = last_settle = now;
-            g_loop_draws++;
-            dirty = 0;
-            if (by_input) settle = 3;                         /* only a press needs it: the periodic redraws are followed by another soon enough */
-        } else if (settle && now - last_settle >= 16) {     /* the same pixels again: it costs a texture copy, no repaint and no lock */
-            present(ren, tex, canvas);
-            trace("re-present");
-            last_settle = now;
-            settle--;
-        }
-    }
-    if (a.min_on) midi_in_stop(&a.min);
-    rec_stop(&a);
-    show_shutdown(&a);
-    player_stop(&a);
-    if (a.job) SDL_WaitThread(a.job, NULL);
-    if (a.dev) SDL_CloseAudioDevice(a.dev);
-    emu_stop(&a);
-    free(a.rec_ring);
-    pv_free(&a);
-    persist_save(&a, 1, SDL_GetTicks());
-    fm1ntt_free(a.m);
-    SDL_DestroyTexture(tex);
-    SDL_Quit();
+    if (app_open(&a, &w, path, raw, entry, inst_opt, scale_opt) != 0) return 1;
+    while (!a.quit) app_turn(&a, &w, 1);
+    app_close(&a, &w);
     return 0;
 }

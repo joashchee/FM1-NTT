@@ -6,7 +6,7 @@ Pockette, to audition them before flashing a real FM-1. The FM-1's own
 240 x 240 screen is drawn pixel for pixel at the top left, with sandbox panels around it; **F1** zooms it to 2x.
 
 > **Early days.** The CPU, memory map and peripherals are the vendored MIT [`fm1-emu`](https://github.com/joakimeriksson/fm1-emu) crates;
-> the C and SDL2 host, the pixel layouts, the C API and the web shell are in and tested, but **nothing has run on a real R36S** (`ROADMAP.md`). Five permissively licensed firmwares
+> the C and SDL2 host, the pixel layouts, the C API and the web build are in and tested, but the web build **has not been tried in a browser** and the current version has not run on a real R36S (`ROADMAP.md`). Five permissively licensed firmwares
 > ship with it (Haunted FM-1 v0.1: MIT, on MPL-2.0 and Apache-2.0 parts), and a **separate GPL firmware pack** (Felucca, FoMni-1, Jangada, with their source) is its own
 > repository and package ([FM1-NTT Firmware Pack](https://github.com/joashchee/FM1-NTT-Firmware-Pack)); all run in the emulator. Closed and unclear ones are bring-your-own (`docs/FIRMWARE.md`, `docs/FIRMWARE-CATALOG.md`).
 
@@ -16,7 +16,7 @@ Pockette, to audition them before flashing a real FM-1. The FM-1's own
 |---|---|
 | `core/` | Rust: the machine and a C API (`core/fm1ntt.h`) over the vendored `fm1-emu` crates (`core/vendor/`, MIT) |
 | `host/` | C and SDL2 with its own pixel graphics: the desktop and R36S program |
-| `web/` | The installable PWA shell (no service worker) |
+| `web/` | The app as an installable page (PWA, no service worker): the same C host compiled to WebAssembly with the core, a Worker, an AudioWorklet |
 | `bundled-firmware/` | The permissively licensed firmware that ships in the MIT app (Haunted FM-1 v0.1), with manifest, licences and sources |
 | *(not here)* | The GPL firmware pack (Felucca, FoMni-1, Jangada) with each one's source is its **own repository, [FM1-NTT Firmware Pack](https://github.com/joashchee/FM1-NTT-Firmware-Pack)** and package: never in this repository, the MIT app or a Mac App Store build |
 | `r36s/` | The R36S package (`.deb`, built in Docker) |
@@ -34,7 +34,8 @@ build/fm1ntt --screenshot out.bmp [--zoomed]   # one frame to a file
 build/fm1ntt --report [FIRMWARE]               # the Device report (r3i6nos rule 9) -> $BASE/r36s-report.txt
 build/fm1ntt --bench [--seconds N] [--fw FILE] # the Benchmark report -> $BASE/bench/ ; compare files with scripts/bench-compare.py
 build/fm1ntt --rec-demo [--features a,b] [--no-video] [FIRMWARE]   # Rec demo -> $BASE/Demo/ (PNGs, an mp4 with ffmpeg, the log)
-node web/server.ts            # the web shell on http://localhost:8080
+web/build.sh                  # the web build (needs clang 16 or later that can make wasm32: on a Mac `brew install llvm`)
+node web/server.ts            # then the app on http://localhost:8080 (not yet tried in a browser)
 r36s/build-deb.sh             # build/pkg/FM1-NTT.deb for the R36S (Docker); copy it into pockette/install/ on a card
 ```
 

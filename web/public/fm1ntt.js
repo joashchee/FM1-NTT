@@ -24,8 +24,11 @@ export const MAX_PACKAGE_BYTES = 16 << 20;
 /** The most instructions one `render` may spend: it bounds a firmware that never makes audio. */
 export const DEFAULT_MAX_INSNS = 6_000_000;
 
-/** Compiles the module from bytes, a `WebAssembly.Module`, or a fetch `Response`, and returns an engine. */
-export async function load(source) {
+/**
+ * Compiles the module from bytes, a `WebAssembly.Module`, or a fetch `Response`, and returns an engine. `hostImports` is for the app's own module only
+ * (web/public/host.js): a function given a way to reach the exports, which returns the extra `env` functions that module needs.
+ */
+export async function load(source, hostImports = null) {
   let module;
   if (source instanceof WebAssembly.Module) module = source;
   else if (typeof Response !== 'undefined' && source instanceof Response) module = await compileResponse(source);
@@ -52,18 +55,19 @@ export async function load(source) {
       }
     },
   };
+  if (hostImports) Object.assign(env, hostImports(() => x));
   x = (await WebAssembly.instantiate(module, { env })).exports;
   return new Engine(x, stats);
 }
 
 /** Fetches `<base>build-info.json`, then the hashed module it names, checks its SHA-256, and loads it. */
-export async function loadBuild(base = '/') {
-  const info = await (await fetchOk(base + 'build-info.json')).json();
-  if (info.format !== 1 || !/^fm1ntt-[0-9a-f]{12}\.wasm$/.test(info.wasm)) throw new Error('build-info.json is not one this loader reads');
+export async function loadBuild(base = '/', infoName = 'build-info.json', hostImports = null) {
+  const info = await (await fetchOk(base + infoName)).json();
+  if (info.format !== 1 || !/^fm1ntt-(app-)?[0-9a-f]{12}\.wasm$/.test(info.wasm)) throw new Error(`${infoName} is not one this loader reads`);
   const bytes = await (await fetchOk(base + info.wasm)).arrayBuffer();
   const digest = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map((b) => b.toString(16).padStart(2, '0')).join('');
   if (digest !== info.sha256) throw new Error('the wasm module does not match its recorded hash: not loaded');
-  const engine = await load(bytes);
+  const engine = await load(bytes, hostImports);
   engine.info = info;
   return engine;
 }

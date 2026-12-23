@@ -29,6 +29,8 @@ CLAUDE.local.md
 /web/public/fm1ntt-*.wasm
 /web/public/build-info.json
 /web/public/build-info.json.tmp
+/web/public/app-info.json
+/web/public/app-info.json.tmp
 
 
 # M-VAVE official documents: kept locally for reference, never committed (not ours to redistribute)

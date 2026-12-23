@@ -15,7 +15,7 @@ This app's entry is `../ansiapps-apps/apps/fm1ntt.md` (only this app's sessions 
 
 - `core/`: the Rust library (`machine`, `firmware`, `devices`, `capi`) and its C header `fm1ntt.h`, over the vendored `core/vendor/fm1-emu` (MIT; `VENDORED.md`).
 - `host/`: `fm1ntt.c` (SDL window, audio, input) and `pix.h` (the pixel canvas, the font, the Standard and Zoomed layouts); `host/build.sh` builds it here.
-- `web/`: the PWA shell, its Node server and `pwa.test.ts`; `scripts/build-icons.ts` draws the icons.
+- `web/`: the app in a page (`docs/ARCHITECTURE.md` section 10). `web/host/` stands in for libc, POSIX and SDL2 so **the page runs `host/fm1ntt.c` itself**: a libc, POSIX or SDL call new to `host/` needs its line in `web/host/include` and `platform.c` (`web/build.sh` fails without it), and nothing in `host/` may wait in a loop outside `app_open` (a page cannot block; long work is a job with progress). `web/app/` links it with the core, `web/wasm/` is the core alone (fm1tastik's: keep its hash unless the core changes), `web/public/` the page, `web/server.ts`, and `app.test.ts`, `page.test.ts`, `pwa.test.ts`; `scripts/build-icons.ts` draws the icons.
 - `r36s/`: `build-deb.sh` (Docker) and `package/`.
 - `host/report.h` (Device report, Benchmark), `host/demo.h` (Rec demo), `host/vendor/r3i6nos_report.h` (MIT, from r3i6nos; `NOTICE`).
 - `scripts/check.sh`: everything CI runs (and the Pack repository's own check when it is beside this one); `scripts/bench-compare.py` compares benchmark files; `scripts/check-firmware-updates.py` (with `firmware-watchlist.tsv`) asks each curated firmware's release feed for news and licence changes, and watches what was left out (Shrub, SLOOP, Melodee, X0X, Quod).

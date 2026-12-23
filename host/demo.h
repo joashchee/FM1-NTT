@@ -600,24 +600,23 @@ static int demo_win_progress(Rec *r, int percent, const char *doing, void *ud) {
     return cancel;
 }
 
-/* The window's Rec demo: the checklist, then the run with a progress screen. Returns after saying how it went in `result`. */
-static unsigned demo_checklist(SDL_Renderer *ren, SDL_Texture *tex, uint32_t *canvas, int have_fw) {
-    unsigned mask = (1u << NHERO) - 1;
-    if (!have_fw) mask &= ~(1u << 4);
-    int sel = 0;
-    for (;;) {
-        draw_checklist(canvas, mask, sel, have_fw);
-        present(ren, tex, canvas);
-        SDL_Event e;
-        if (!SDL_WaitEvent(&e)) return 0;
-        int act = A_NONE, start = 0;
-        if (e.type == SDL_QUIT) return 0;
-        if (e.type == SDL_KEYDOWN) { act = act_of_key(e.key.keysym.sym); if (e.key.keysym.sym == SDLK_SPACE) act = A_OK; if (e.key.keysym.sym == SDLK_ESCAPE) act = A_BACK; if (e.key.keysym.sym == SDLK_s) start = 1; }
-        if (e.type == SDL_JOYBUTTONDOWN) { act = act_of_pad(e.jbutton.button); if (e.jbutton.button == 13) start = 1; }
-        if (act == A_BACK) return 0;
-        if (act == A_UP) sel = (sel + NHERO - 1) % NHERO;
-        if (act == A_DOWN) sel = (sel + 1) % NHERO;
-        if (act == A_OK && (sel != 4 || have_fw)) { unsigned bit = 1u << sel; if (!(mask & ~bit) && (mask & bit)) continue; mask ^= bit; }
-        if (start && mask) return mask;
-    }
+/* The window's Rec demo: its checklist, driven by the main loop (events in, a picture out; it never waits). */
+typedef struct { unsigned mask; int sel, have_fw, done; } Checklist;     /* done: 0 open, 1 begin with `mask`, -1 cancelled */
+static void checklist_open(Checklist *k, int have_fw) {
+    memset(k, 0, sizeof *k);
+    k->have_fw = have_fw;
+    k->mask = (1u << NHERO) - 1;
+    if (!have_fw) k->mask &= ~(1u << 4);
 }
+static void checklist_event(Checklist *k, const SDL_Event *e) {
+    int act = A_NONE, start = 0;
+    if (k->done) return;
+    if (e->type == SDL_KEYDOWN) { act = act_of_key(e->key.keysym.sym); if (e->key.keysym.sym == SDLK_SPACE) act = A_OK; if (e->key.keysym.sym == SDLK_ESCAPE) act = A_BACK; if (e->key.keysym.sym == SDLK_s) start = 1; }
+    if (e->type == SDL_JOYBUTTONDOWN) { act = act_of_pad(e->jbutton.button); if (e->jbutton.button == 13) start = 1; }
+    if (act == A_BACK) { k->done = -1; return; }
+    if (act == A_UP) k->sel = (k->sel + NHERO - 1) % NHERO;
+    if (act == A_DOWN) k->sel = (k->sel + 1) % NHERO;
+    if (act == A_OK && (k->sel != 4 || k->have_fw)) { unsigned bit = 1u << k->sel; if (k->mask & ~bit || !(k->mask & bit)) k->mask ^= bit; }     /* the last tick stays */
+    if (start && k->mask) k->done = 1;
+}
+static void checklist_draw(uint32_t *canvas, const Checklist *k) { draw_checklist(canvas, k->mask, k->sel, k->have_fw); }
